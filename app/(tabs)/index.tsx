@@ -1,98 +1,711 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import {
+  View,
+  Text,
+  FlatList,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Image,
+  TextInput,
+  ScrollView,
+} from "react-native";
+import { getSnacksByCanteen, createPreOrder } from "@/services/firestoreService";
+import { CartContext } from "@/context/CartContext";
+import { AuthContext } from "@/context/AuthContext";
+import { Colors } from "@/constants/theme";
+import { useColorScheme } from "@/hooks/use-color-scheme";
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+interface Snack {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  category: string;
+  available: boolean;
+  quantity: number;
+  image: string;
+  canteenId: string;
+  createdAt?: any;
+}
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const [snacks, setSnacks] = useState<Snack[]>([]);
+  const [allSnacks, setAllSnacks] = useState<Snack[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedSnack, setSelectedSnack] = useState<Snack | null>(null);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [filterModalVisible, setFilterModalVisible] = useState(false);
+  const [searchText, setSearchText] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [priceRange, setPriceRange] = useState({ min: 0, max: 1000 });
+  const { selectedCanteen, addToCart } = React.useContext(CartContext);
+  const { user } = React.useContext(AuthContext);
+  const colorScheme = useColorScheme();
+  const colors = Colors[colorScheme ?? 'light'];
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+  const fetchSnacks = useCallback(async () => {
+    try {
+      setLoading(true);
+      console.log("🔄 Fetching snacks for canteen:", selectedCanteen);
+      const snacksData = await getSnacksByCanteen(selectedCanteen);
+      console.log("✅ Fetched", snacksData.length, "snacks from", selectedCanteen);
+      setAllSnacks(snacksData);
+      setSnacks(snacksData);
+    } catch (_error) {
+      console.error("❌ Error fetching snacks:", _error);
+      Alert.alert("Error", "Failed to fetch snacks");
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedCanteen]);
+
+  // Get unique categories
+  const categories = useMemo(() => {
+    const cats = [...new Set(allSnacks.map(s => s.category))];
+    return cats.filter(cat => cat);
+  }, [allSnacks]);
+
+  // Filter snacks based on search and filters
+  useEffect(() => {
+    let filtered = allSnacks;
+
+    // Apply search filter
+    if (searchText.trim()) {
+      filtered = filtered.filter(snack =>
+        snack.name.toLowerCase().includes(searchText.toLowerCase()) ||
+        snack.description.toLowerCase().includes(searchText.toLowerCase())
+      );
+    }
+
+    // Apply category filter
+    if (selectedCategory) {
+      filtered = filtered.filter(snack => snack.category === selectedCategory);
+    }
+
+    // Apply price filter
+    filtered = filtered.filter(snack =>
+      snack.price >= priceRange.min && snack.price <= priceRange.max
+    );
+
+    setSnacks(filtered);
+  }, [searchText, selectedCategory, priceRange, allSnacks]);
+
+  useEffect(() => {
+    console.log("🏪 Canteen changed to:", selectedCanteen);
+    if (selectedCanteen) {
+      fetchSnacks();
+    } else {
+      console.log("⚠️ No canteen selected, skipping fetch");
+      setLoading(false);
+    }
+  }, [selectedCanteen, fetchSnacks]);
+
+  const resetFilters = () => {
+    setSearchText("");
+    setSelectedCategory(null);
+    setPriceRange({ min: 0, max: 1000 });
+  };
+
+  const handleAddToCart = (snack: Snack) => {
+    addToCart(snack);
+    Alert.alert("Success", `${snack.name} added to cart`);
+    setModalVisible(false);
+  };
+
+  const handleOrderNow = (snack: Snack) => {
+    Alert.alert(
+      "Payment Method",
+      "How would you like to pay for your order?",
+      [
+        {
+          text: "Cancel",
+          onPress: () => console.log("Order cancelled"),
+          style: "cancel",
+        },
+        {
+          text: "💰 Pay at Cashier",
+          onPress: () => proceedWithOrder(snack, "cashier"),
+        },
+        {
+          text: "📱 GCash",
+          onPress: () => proceedWithOrder(snack, "gcash"),
+        },
+      ]
+    );
+  };
+
+  const proceedWithOrder = async (snack: Snack, paymentMethod: string) => {
+    try {
+      if (!user || !user.uid) {
+        Alert.alert("Error", "User not authenticated");
+        return;
+      }
+
+      console.log("📦 Creating order for snack:", snack.name, "Payment method:", paymentMethod);
+
+      // Create order with single snack
+      const order = await createPreOrder(
+        user.uid,
+        [{ ...snack, quantity: 1 }],
+        snack.price,
+        paymentMethod
+      );
+
+      console.log("✅ Order created successfully:", order.id);
+
+      Alert.alert(
+        "Order Confirmed",
+        `Order for ${snack.name} (₱${snack.price.toFixed(2)}) has been placed!\n\nPayment Method: ${paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 GCash"}\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
+        [
+          {
+            text: "OK",
+            onPress: () => {
+              setModalVisible(false);
+            },
+          },
+        ]
+      );
+    } catch (error) {
+      console.error("❌ Error creating order:", error);
+      Alert.alert("Error", "Failed to place order");
+    }
+  };
+
+  const openSnackModal = (snack: Snack) => {
+    setSelectedSnack(snack);
+    setModalVisible(true);
+  };
+
+  const renderSnack = ({ item }: { item: Snack }) => (
+    <TouchableOpacity
+      style={[styles.snackBox, { backgroundColor: colors.backgroundSecondary }]}
+      onPress={() => openSnackModal(item)}
+    >
+      <Image
+        source={{ uri: item.image }}
+        style={styles.snackImage}
+      />
+      <Text style={[styles.snackName, { color: colors.text }]} numberOfLines={2}>{item.name}</Text>
+      <Text style={[styles.snackPrice, { color: colors.accentGreen }]}>₱{item.price.toFixed(2)}</Text>
+      <Text style={[styles.snackCategory, { color: colors.textSecondary }]}>{item.category}</Text>
+    </TouchableOpacity>
+  );
+
+  const renderSnackModal = () => (
+    <Modal
+      animationType="fade"
+      transparent={true}
+      visible={modalVisible}
+      onRequestClose={() => setModalVisible(false)}
+    >
+      <View style={styles.modalOverlay}>
+        <View style={[styles.modalContent, { backgroundColor: colors.backgroundSecondary }]}>
+          {selectedSnack && (
+            <>
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={() => setModalVisible(false)}
+              >
+                <Text style={{ fontSize: 28, color: colors.text }}>×</Text>
+              </TouchableOpacity>
+
+              <Image
+                source={{ uri: selectedSnack.image }}
+                style={styles.modalSnackImage}
+              />
+
+              <Text style={[styles.modalSnackName, { color: colors.text }]}>
+                {selectedSnack.name}
+              </Text>
+
+              <Text style={[styles.modalSnackPrice, { color: colors.accentGreen }]}>
+                ₱{selectedSnack.price.toFixed(2)}
+              </Text>
+
+              <Text style={[styles.modalSnackDescription, { color: colors.textSecondary }]}>
+                {selectedSnack.description}
+              </Text>
+
+              <View style={styles.infoContainer}>
+                <View style={styles.infoRow}>
+                  <Text style={[styles.infoLabel, { color: colors.text }]}>Category:</Text>
+                  <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
+                    {selectedSnack.category}
+                  </Text>
+                </View>
+
+                <View style={styles.infoRow}>
+                  <Text style={[styles.infoLabel, { color: colors.text }]}>Available:</Text>
+                  <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
+                    {selectedSnack.available ? "Yes" : "No"}
+                  </Text>
+                </View>
+
+                <View style={styles.infoRow}>
+                  <Text style={[styles.infoLabel, { color: colors.text }]}>Stock:</Text>
+                  <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
+                    {selectedSnack.quantity} left
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.modalButtonContainer}>
+                <TouchableOpacity
+                  style={[styles.modalButton, { backgroundColor: colors.buttonPrimary }]}
+                  onPress={() => handleAddToCart(selectedSnack)}
+                >
+                  <Text style={[styles.modalButtonText, { color: colors.buttonText }]}>
+                    Add to Cart
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.modalButton, { backgroundColor: colors.accentGreen }]}
+                  onPress={() => handleOrderNow(selectedSnack)}
+                >
+                  <Text style={[styles.modalButtonText, { color: colors.buttonText }]}>
+                    Order Now
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+
+  const renderFilterModal = () => (
+    <Modal
+      animationType="fade"
+      transparent={true}
+      visible={filterModalVisible}
+      onRequestClose={() => setFilterModalVisible(false)}
+    >
+      <View style={styles.modalOverlay}>
+        <View style={[styles.filterModalContent, { backgroundColor: colors.backgroundSecondary }]}>
+          <View style={styles.filterHeader}>
+            <Text style={[styles.filterHeaderText, { color: colors.text }]}>Filters</Text>
+            <TouchableOpacity onPress={() => setFilterModalVisible(false)}>
+              <Text style={{ fontSize: 28, color: colors.text }}>×</Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView showsVerticalScrollIndicator={false}>
+            {/* Price Range Filter */}
+            <View style={styles.filterSection}>
+              <Text style={[styles.filterSectionTitle, { color: colors.text }]}>Price Range</Text>
+              <View style={styles.priceInputRow}>
+                <View style={styles.priceInput}>
+                  <Text style={[styles.priceLabel, { color: colors.textSecondary }]}>Min</Text>
+                  <TextInput
+                    style={[styles.priceField, { color: colors.text, borderColor: colors.borderAccent }]}
+                    placeholder="0"
+                    keyboardType="numeric"
+                    value={priceRange.min.toString()}
+                    onChangeText={(val) => setPriceRange({ ...priceRange, min: parseInt(val) || 0 })}
+                  />
+                </View>
+                <View style={styles.priceInput}>
+                  <Text style={[styles.priceLabel, { color: colors.textSecondary }]}>Max</Text>
+                  <TextInput
+                    style={[styles.priceField, { color: colors.text, borderColor: colors.borderAccent }]}
+                    placeholder="1000"
+                    keyboardType="numeric"
+                    value={priceRange.max.toString()}
+                    onChangeText={(val) => setPriceRange({ ...priceRange, max: parseInt(val) || 1000 })}
+                  />
+                </View>
+              </View>
+              <Text style={[styles.priceDisplay, { color: colors.textSecondary }]}>
+                ₱{priceRange.min} - ₱{priceRange.max}
+              </Text>
+            </View>
+
+            {/* Category Filter */}
+            <View style={styles.filterSection}>
+              <Text style={[styles.filterSectionTitle, { color: colors.text }]}>Category</Text>
+              {categories.map((category) => (
+                <TouchableOpacity
+                  key={category}
+                  style={[
+                    styles.categoryOption,
+                    selectedCategory === category && {
+                      backgroundColor: colors.buttonPrimary,
+                    },
+                    { borderColor: colors.borderAccent }
+                  ]}
+                  onPress={() => setSelectedCategory(selectedCategory === category ? null : category)}
+                >
+                  <Text
+                    style={[
+                      styles.categoryOptionText,
+                      { color: selectedCategory === category ? colors.buttonText : colors.text }
+                    ]}
+                  >
+                    {category.charAt(0).toUpperCase() + category.slice(1)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </ScrollView>
+
+          <View style={styles.filterButtonContainer}>
+            <TouchableOpacity
+              style={[styles.filterButton, { backgroundColor: colors.borderAccent }]}
+              onPress={resetFilters}
+            >
+              <Text style={[styles.filterButtonText, { color: colors.text }]}>Reset</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.filterButton, { backgroundColor: colors.buttonPrimary }]}
+              onPress={() => setFilterModalVisible(false)}
+            >
+              <Text style={[styles.filterButtonText, { color: colors.buttonText }]}>Apply</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+
+  if (loading) {
+    return (
+      <View style={[styles.centerContainer, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.accentGreen} />
+      </View>
+    );
+  }
+
+  if (!selectedCanteen) {
+    return (
+      <View style={[styles.centerContainer, { backgroundColor: colors.background }]}>
+        <Text style={[styles.selectText, { color: colors.textSecondary }]}>Please select a canteen</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Search Bar and Filter */}
+      <View style={[styles.searchFilterContainer, { backgroundColor: colors.backgroundSecondary }]}>
+        <TextInput
+          style={[styles.searchBar, { color: colors.text, borderColor: colors.borderAccent }]}
+          placeholder="Search snacks..."
+          placeholderTextColor={colors.textSecondary}
+          value={searchText}
+          onChangeText={setSearchText}
+        />
+        <TouchableOpacity
+          style={[styles.filterButton, { backgroundColor: colors.buttonPrimary }]}
+          onPress={() => setFilterModalVisible(true)}
+        >
+          <Text style={[styles.filterButtonLabel, { color: colors.buttonText }]}>⚙️</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Active Filters Display */}
+      {(searchText || selectedCategory || priceRange.min > 0 || priceRange.max < 1000) && (
+        <View style={[styles.activeFiltersContainer, { backgroundColor: colors.backgroundSecondary }]}>
+          {searchText && (
+            <View style={[styles.filterTag, { backgroundColor: colors.buttonPrimary }]}>
+              <Text style={[styles.filterTagText, { color: colors.buttonText }]}>
+                🔍 {searchText}
+              </Text>
+            </View>
+          )}
+          {selectedCategory && (
+            <View style={[styles.filterTag, { backgroundColor: colors.buttonPrimary }]}>
+              <Text style={[styles.filterTagText, { color: colors.buttonText }]}>
+                📁 {selectedCategory}
+              </Text>
+            </View>
+          )}
+          {(priceRange.min > 0 || priceRange.max < 1000) && (
+            <View style={[styles.filterTag, { backgroundColor: colors.buttonPrimary }]}>
+              <Text style={[styles.filterTagText, { color: colors.buttonText }]}>
+                💰 ₱{priceRange.min}-₱{priceRange.max}
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Snacks Grid */}
+      {snacks.length > 0 ? (
+        <FlatList
+          data={snacks}
+          renderItem={renderSnack}
+          keyExtractor={(item) => item.id}
+          numColumns={3}
+          contentContainerStyle={styles.listContent}
+        />
+      ) : (
+        <View style={styles.centerContainer}>
+          <Text style={[styles.selectText, { color: colors.textSecondary }]}>
+            No snacks found
+          </Text>
+        </View>
+      )}
+
+      {renderSnackModal()}
+      {renderFilterModal()}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  container: {
+    flex: 1,
+  },
+  centerContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  searchFilterContainer: {
+    flexDirection: "row",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  searchBar: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 14,
+  },
+  filterButtonIcon: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  filterButtonLabel: {
+    fontSize: 18,
+  },
+  activeFiltersContainer: {
+    flexDirection: "row",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    flexWrap: "wrap",
     gap: 8,
   },
-  stepContainer: {
-    gap: 8,
+  filterTag: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    marginRight: 4,
+    marginBottom: 4,
+  },
+  filterTagText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  listContent: {
+    padding: 8,
+  },
+  snackBox: {
+    flex: 1,
+    margin: 8,
+    borderRadius: 12,
+    padding: 12,
+    justifyContent: "space-between",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 3,
+    elevation: 3,
+    alignItems: "center",
+  },
+  snackImage: {
+    width: "100%",
+    height: 120,
+    borderRadius: 8,
+    marginBottom: 8,
+    resizeMode: "cover",
+  },
+  snackName: {
+    fontSize: 14,
+    fontWeight: "bold",
+    textAlign: "center",
+    marginBottom: 4,
+  },
+  snackPrice: {
+    fontSize: 14,
+    fontWeight: "bold",
+    marginBottom: 4,
+  },
+  snackCategory: {
+    fontSize: 11,
+    textAlign: "center",
+  },
+  // Modal Styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  modalContent: {
+    width: "85%",
+    borderRadius: 16,
+    padding: 20,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 10,
+  },
+  filterModalContent: {
+    width: "90%",
+    maxHeight: "80%",
+    borderRadius: 16,
+    padding: 20,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 10,
+  },
+  filterHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 16,
+  },
+  filterHeaderText: {
+    fontSize: 20,
+    fontWeight: "bold",
+  },
+  filterSection: {
+    marginBottom: 20,
+  },
+  filterSectionTitle: {
+    fontSize: 16,
+    fontWeight: "bold",
+    marginBottom: 12,
+  },
+  priceInputRow: {
+    flexDirection: "row",
+    gap: 12,
     marginBottom: 8,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  priceInput: {
+    flex: 1,
+  },
+  priceLabel: {
+    fontSize: 12,
+    marginBottom: 4,
+  },
+  priceField: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 14,
+  },
+  priceDisplay: {
+    fontSize: 12,
+    textAlign: "center",
+    fontWeight: "600",
+  },
+  categoryOption: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    marginBottom: 8,
+  },
+  categoryOptionText: {
+    fontSize: 14,
+    fontWeight: "500",
+  },
+  filterButtonContainer: {
+    flexDirection: "row",
+    gap: 12,
+    marginTop: 16,
+  },
+  filterButton: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  filterButtonText: {
+    fontWeight: "bold",
+    fontSize: 14,
+  },
+  closeButton: {
+    alignSelf: "flex-end",
+    width: 40,
+    height: 40,
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 10,
+  },
+  modalSnackImage: {
+    width: "100%",
+    height: 250,
+    borderRadius: 12,
+    marginBottom: 16,
+    resizeMode: "cover",
+  },
+  modalSnackName: {
+    fontSize: 24,
+    fontWeight: "bold",
+    marginBottom: 8,
+  },
+  modalSnackPrice: {
+    fontSize: 22,
+    fontWeight: "bold",
+    marginBottom: 12,
+  },
+  modalSnackDescription: {
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 16,
+  },
+  infoContainer: {
+    marginVertical: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: "#CCCCCC",
+  },
+  infoRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginVertical: 6,
+  },
+  infoLabel: {
+    fontWeight: "600",
+    fontSize: 13,
+  },
+  infoValue: {
+    fontSize: 13,
+  },
+  modalButtonContainer: {
+    flexDirection: "row",
+    gap: 12,
+    marginTop: 16,
+  },
+  modalButton: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  modalButtonText: {
+    fontWeight: "bold",
+    fontSize: 15,
+  },
+  selectText: {
+    fontSize: 18,
+    textAlign: "center",
   },
 });
