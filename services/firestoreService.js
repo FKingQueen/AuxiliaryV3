@@ -10,6 +10,7 @@ import {
     query,
     where,
     orderBy,
+    onSnapshot,
 } from "firebase/firestore";
 import { app } from "./authService";
 
@@ -22,8 +23,9 @@ export const getSnacksByCanteen = async (canteenId) => {
         const querySnapshot = await getDocs(snacksRef);
         const snacks = [];
         querySnapshot.forEach((doc) => {
-            snacks.push({ id: doc.id, ...doc.data() });
+            snacks.push({ id: doc.id, canteenId: canteenId, ...doc.data() });
         });
+        console.log("✅ Fetched", snacks.length, "snacks from", canteenId);
         return snacks;
     } catch (error) {
         throw error;
@@ -36,6 +38,20 @@ export const getSnackById = async (snackId, canteenId) => {
         const docSnap = await getDoc(docRef);
         return docSnap.exists() ? { id: docSnap.id, ...docSnap.data() } : null;
     } catch (error) {
+        throw error;
+    }
+};
+
+export const getSnackByBarcode = async (barcode, canteenId) => {
+    try {
+        const snacksRef = collection(db, "canteens", canteenId, "snacks");
+        const q = query(snacksRef, where("barcode", "==", barcode));
+        const querySnapshot = await getDocs(q);
+        if (querySnapshot.empty) return null;
+        const snackDoc = querySnapshot.docs[0];
+        return { id: snackDoc.id, canteenId, ...snackDoc.data() };
+    } catch (error) {
+        console.error("❌ Error fetching snack by barcode:", error);
         throw error;
     }
 };
@@ -88,16 +104,39 @@ export const getCanteenById = async (canteenId) => {
 // Orders Collection
 export const createPreOrder = async (userId, items, totalPrice, paymentMethod) => {
     try {
+        // Ensure all items have canteenId field - this is critical for order filtering
+        const processedItems = items.map(item => {
+            if (!item.canteenId) {
+                console.warn("⚠️ Item missing canteenId:", item.name || item.id);
+            }
+            return {
+                id: item.id,
+                name: item.name,
+                price: item.price,
+                quantity: item.quantity,
+                category: item.category,
+                canteenId: item.canteenId || "UNKNOWN", // Fallback to UNKNOWN if missing
+                ...(item.image && { image: item.image }),
+                ...(item.description && { description: item.description }),
+            };
+        });
+
         const orderData = {
             userId,
-            items,
+            items: processedItems,
             totalPrice,
             paymentMethod,
             paymentStatus: paymentMethod === "cashier" ? "To Be Paid" : "Pending Payment",
             createdAt: new Date().toISOString(),
             status: "pending",
         };
-        console.log("📋 Creating order with data:", { userId, itemsCount: items.length, totalPrice, paymentMethod });
+        console.log("📋 Creating order with data:", {
+            userId,
+            itemsCount: processedItems.length,
+            totalPrice,
+            paymentMethod,
+            canteenIds: processedItems.map(i => i.canteenId)
+        });
         const docRef = await addDoc(collection(db, "orders"), orderData);
         console.log("✅ Order created successfully with ID:", docRef.id, "Payment Status:", orderData.paymentStatus);
         return { id: docRef.id, ...orderData };
@@ -109,22 +148,29 @@ export const createPreOrder = async (userId, items, totalPrice, paymentMethod) =
 
 export const getUserOrders = async (userId) => {
     try {
+        if (!userId) {
+            console.warn("⚠️ getUserOrders called with empty userId:", userId);
+            return [];
+        }
         console.log("🔍 Querying orders for userId:", userId);
         const q = query(
             collection(db, "orders"),
             where("userId", "==", userId)
         );
         const querySnapshot = await getDocs(q);
+        console.log("📊 Query returned snapshot with size:", querySnapshot.size);
         const orders = [];
         querySnapshot.forEach((doc) => {
-            orders.push({ id: doc.id, ...doc.data() });
+            const data = doc.data();
+            console.log("📄 Order doc:", doc.id, data);
+            orders.push({ id: doc.id, ...data });
         });
         // Sort by createdAt descending in JavaScript instead of Firestore
         orders.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
         console.log("✅ Retrieved", orders.length, "orders from Firebase:", orders);
         return orders;
     } catch (error) {
-        console.error("❌ Error fetching user orders:", error);
+        console.error("❌ Error fetching user orders:", error.code, error.message, error);
         throw error;
     }
 };
@@ -139,7 +185,7 @@ export const updateOrderStatus = async (orderId, status, paymentStatus) => {
 };
 
 // Purchases Collection
-export const createPurchase = async (userId, snackId, quantity, price, totalPrice) => {
+export const createPurchase = async (userId, snackId, quantity, price, totalPrice, canteenId) => {
     try {
         const purchaseData = {
             userId,
@@ -147,11 +193,35 @@ export const createPurchase = async (userId, snackId, quantity, price, totalPric
             quantity,
             price,
             totalPrice,
+            canteenId: canteenId || "UNKNOWN", // Store canteen info for filtering
             purchasedAt: new Date().toISOString(),
         };
         const docRef = await addDoc(collection(db, "purchases"), purchaseData);
+        console.log("🛍️ Purchase created:", docRef.id, "canteen:", canteenId);
         return { id: docRef.id, ...purchaseData };
     } catch (error) {
+        console.error("❌ Error creating purchase:", error);
+        throw error;
+    }
+};
+
+// Create purchase records from a paid order
+export const createPurchasesFromOrder = async (orderId, order) => {
+    try {
+        const purchasePromises = order.items.map((item) =>
+            createPurchase(
+                order.userId,
+                item.id,
+                item.quantity,
+                item.price,
+                item.price * item.quantity,
+                item.canteenId
+            )
+        );
+        await Promise.all(purchasePromises);
+        console.log("🛍️ Created", order.items.length, "purchase records for order:", orderId);
+    } catch (error) {
+        console.error("❌ Error creating purchases from order:", error);
         throw error;
     }
 };
@@ -160,18 +230,65 @@ export const getUserPurchases = async (userId) => {
     try {
         const q = query(
             collection(db, "purchases"),
-            where("userId", "==", userId),
-            orderBy("purchasedAt", "desc")
+            where("userId", "==", userId)
         );
         const querySnapshot = await getDocs(q);
         const purchases = [];
         querySnapshot.forEach((doc) => {
-            purchases.push({ id: doc.id, ...doc.data() });
+            const purchase = { id: doc.id, ...doc.data() };
+            purchases.push(purchase);
+            console.log("🛍️ Purchase:", purchase.id.slice(0, 8), "canteen:", purchase.canteenId || "UNKNOWN");
         });
+        // Sort by purchasedAt descending (client-side, no index needed)
+        purchases.sort((a, b) => {
+            const dateA = new Date(a.purchasedAt || 0);
+            const dateB = new Date(b.purchasedAt || 0);
+            return dateB - dateA;
+        });
+        console.log("✅ Retrieved", purchases.length, "purchases");
         return purchases;
     } catch (error) {
+        console.error("❌ Error fetching purchases:", error);
         throw error;
     }
+};
+
+// Real-time listener for user orders
+export const subscribeToUserOrders = (userId, callback) => {
+    const q = query(
+        collection(db, "orders"),
+        where("userId", "==", userId)
+    );
+    return onSnapshot(q, (snapshot) => {
+        const orders = [];
+        snapshot.forEach((doc) => {
+            orders.push({ id: doc.id, ...doc.data() });
+        });
+        orders.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        console.log("🔴 Real-time orders update:", orders.length, "orders");
+        callback(orders);
+    }, (error) => {
+        console.error("❌ Orders listener error:", error);
+    });
+};
+
+// Real-time listener for user purchases
+export const subscribeToUserPurchases = (userId, callback) => {
+    const q = query(
+        collection(db, "purchases"),
+        where("userId", "==", userId)
+    );
+    return onSnapshot(q, (snapshot) => {
+        const purchases = [];
+        snapshot.forEach((doc) => {
+            purchases.push({ id: doc.id, ...doc.data() });
+        });
+        purchases.sort((a, b) => new Date(b.purchasedAt || 0) - new Date(a.purchasedAt || 0));
+        console.log("🔴 Real-time purchases update:", purchases.length, "purchases");
+        callback(purchases);
+    }, (error) => {
+        console.error("❌ Purchases listener error:", error);
+    });
 };
 
 // User Profile Collection

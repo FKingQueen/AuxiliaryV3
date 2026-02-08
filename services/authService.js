@@ -94,9 +94,10 @@ export const loginUser = async (credential, password) => {
 
 export const logoutUser = async () => {
     try {
-        await signOut(auth);
-        // Also clear AsyncStorage on explicit logout
+        // Clear AsyncStorage BEFORE signOut to prevent race condition
+        // (onAuthStateChanged fires immediately on signOut and would restore from cache)
         await AsyncStorage.removeItem("@auth_user");
+        await signOut(auth);
         console.log("🗑️ User logged out and AsyncStorage cleared");
     } catch (error) {
         console.error("Logout error:", error);

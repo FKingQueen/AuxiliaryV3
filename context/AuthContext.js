@@ -79,16 +79,19 @@ export const AuthProvider = ({ children }) => {
                     // We have a cached user - BUT fetch fresh profile to get updated defaultCanteen
                     const userData = JSON.parse(cachedUser);
                     try {
+                        console.log("🔄 Fetching fresh profile for cached user:", userData.uid);
                         const profile = await getUserProfile(userData.uid);
                         if (profile && profile.defaultCanteen) {
                             userData.defaultCanteen = profile.defaultCanteen;
-                            console.log("💾 Updated cached user with fresh canteen from Firestore:", profile.defaultCanteen);
+                            console.log("✅ Updated cached user with fresh canteen from Firestore:", profile.defaultCanteen);
+                        } else {
+                            console.log("⚠️ Profile missing or no defaultCanteen, keeping cached value:", userData.defaultCanteen);
                         }
                     } catch (error) {
-                        console.error("Error fetching profile for cached user:", error);
+                        console.error("❌ Error fetching profile for cached user, keeping cache:", error);
                     }
                     setUser(userData);
-                    console.log("💾 Using cached user from AsyncStorage:", userData.email);
+                    console.log("💾 Using cached user from AsyncStorage with canteen:", userData.defaultCanteen);
                 } else {
                     // No cached user and Firebase has no user - truly logged out
                     console.log("❌ No user session found");
@@ -106,8 +109,17 @@ export const AuthProvider = ({ children }) => {
         };
     }, []);
 
+    // Function to update user profile in state (called after profile is updated in Firestore)
+    const updateUser = (updates) => {
+        setUser((prevUser) => {
+            const updated = { ...prevUser, ...updates };
+            console.log("✏️ Updated user in AuthContext:", { defaultCanteen: updated.defaultCanteen });
+            return updated;
+        });
+    };
+
     return (
-        <AuthContext.Provider value={{ user, loading }}>
+        <AuthContext.Provider value={{ user, loading, updateUser }}>
             {children}
         </AuthContext.Provider>
     );

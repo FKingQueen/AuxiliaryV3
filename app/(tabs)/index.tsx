@@ -41,6 +41,7 @@ export default function HomeScreen() {
   const [searchText, setSearchText] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [priceRange, setPriceRange] = useState({ min: 0, max: 1000 });
+  const [selectedQuantity, setSelectedQuantity] = useState(1);
   const { selectedCanteen, addToCart } = React.useContext(CartContext);
   const { user } = React.useContext(AuthContext);
   const colorScheme = useColorScheme();
@@ -144,13 +145,27 @@ export default function HomeScreen() {
         return;
       }
 
-      console.log("📦 Creating order for snack:", snack.name, "Payment method:", paymentMethod);
+      // Verify snack has correct canteenId
+      if (!snack.canteenId) {
+        console.warn("⚠️ Snack missing canteenId:", snack.name);
+        Alert.alert("Error", "Snack data is incomplete. Please try again.");
+        return;
+      }
 
-      // Create order with single snack
+      if (snack.canteenId !== selectedCanteen) {
+        console.error("❌ Snack canteen mismatch:", { snackCanteen: snack.canteenId, selectedCanteen });
+        Alert.alert("Error", "Snack is from a different canteen. Please select the correct canteen.");
+        return;
+      }
+
+      const totalPrice = snack.price * selectedQuantity;
+      console.log("📦 Creating order for snack:", snack.name, "Quantity:", selectedQuantity, "Canteen:", snack.canteenId, "Payment method:", paymentMethod);
+
+      // Create order with selected quantity
       const order = await createPreOrder(
         user.uid,
-        [{ ...snack, quantity: 1 }],
-        snack.price,
+        [{ ...snack, quantity: selectedQuantity }],
+        totalPrice,
         paymentMethod
       );
 
@@ -158,7 +173,7 @@ export default function HomeScreen() {
 
       Alert.alert(
         "Order Confirmed",
-        `Order for ${snack.name} (₱${snack.price.toFixed(2)}) has been placed!\n\nPayment Method: ${paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 GCash"}\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
+        `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: ${paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 GCash"}\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
         [
           {
             text: "OK",
@@ -176,6 +191,7 @@ export default function HomeScreen() {
 
   const openSnackModal = (snack: Snack) => {
     setSelectedSnack(snack);
+    setSelectedQuantity(1);
     setModalVisible(true);
   };
 
@@ -250,6 +266,32 @@ export default function HomeScreen() {
                     {selectedSnack.quantity} left
                   </Text>
                 </View>
+              </View>
+
+              <View style={styles.quantityContainer}>
+                <Text style={[styles.quantityLabel, { color: colors.text }]}>Quantity:</Text>
+                <View style={styles.quantitySelector}>
+                  <TouchableOpacity
+                    style={[styles.quantityButton, { backgroundColor: colors.buttonSecondary }]}
+                    onPress={() => setSelectedQuantity(Math.max(1, selectedQuantity - 1))}
+                  >
+                    <Text style={[styles.quantityButtonText, { color: colors.text }]}>−</Text>
+                  </TouchableOpacity>
+                  <Text style={[styles.quantityValue, { color: colors.text }]}>{selectedQuantity}</Text>
+                  <TouchableOpacity
+                    style={[styles.quantityButton, { backgroundColor: colors.buttonSecondary }]}
+                    onPress={() => setSelectedQuantity(selectedQuantity + 1)}
+                  >
+                    <Text style={[styles.quantityButtonText, { color: colors.text }]}>+</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.totalPriceContainer}>
+                <Text style={[styles.totalPriceLabel, { color: colors.textSecondary }]}>Total Price:</Text>
+                <Text style={[styles.totalPriceValue, { color: colors.accentGreen }]}>
+                  ₱{(selectedSnack.price * selectedQuantity).toFixed(2)}
+                </Text>
               </View>
 
               <View style={styles.modalButtonContainer}>
@@ -554,7 +596,7 @@ const styles = StyleSheet.create({
   modalContent: {
     width: "85%",
     borderRadius: 16,
-    padding: 20,
+    padding: 16,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
@@ -642,37 +684,37 @@ const styles = StyleSheet.create({
   },
   closeButton: {
     alignSelf: "flex-end",
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 10,
+    marginBottom: 4,
   },
   modalSnackImage: {
     width: "100%",
-    height: 250,
+    height: 180,
     borderRadius: 12,
-    marginBottom: 16,
+    marginBottom: 12,
     resizeMode: "cover",
   },
   modalSnackName: {
-    fontSize: 24,
+    fontSize: 20,
+    fontWeight: "bold",
+    marginBottom: 4,
+  },
+  modalSnackPrice: {
+    fontSize: 18,
     fontWeight: "bold",
     marginBottom: 8,
   },
-  modalSnackPrice: {
-    fontSize: 22,
-    fontWeight: "bold",
-    marginBottom: 12,
-  },
   modalSnackDescription: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginBottom: 16,
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 10,
   },
   infoContainer: {
-    marginVertical: 16,
-    paddingVertical: 12,
+    marginVertical: 8,
+    paddingVertical: 8,
     borderTopWidth: 1,
     borderBottomWidth: 1,
     borderColor: "#CCCCCC",
@@ -680,29 +722,81 @@ const styles = StyleSheet.create({
   infoRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    marginVertical: 6,
+    marginVertical: 3,
   },
   infoLabel: {
     fontWeight: "600",
-    fontSize: 13,
+    fontSize: 12,
   },
   infoValue: {
+    fontSize: 12,
+  },
+  quantityContainer: {
+    marginVertical: 8,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: "#CCCCCC",
+  },
+  quantityLabel: {
     fontSize: 13,
+    fontWeight: "600",
+    marginBottom: 6,
+  },
+  quantitySelector: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 14,
+  },
+  quantityButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 8,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  quantityButtonText: {
+    fontSize: 18,
+    fontWeight: "bold",
+  },
+  quantityValue: {
+    fontSize: 16,
+    fontWeight: "bold",
+    minWidth: 36,
+    textAlign: "center",
+  },
+  totalPriceContainer: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginVertical: 8,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    borderColor: "#CCCCCC",
+  },
+  totalPriceLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  totalPriceValue: {
+    fontSize: 18,
+    fontWeight: "bold",
   },
   modalButtonContainer: {
     flexDirection: "row",
-    gap: 12,
-    marginTop: 16,
+    gap: 10,
+    marginTop: 10,
   },
   modalButton: {
     flex: 1,
-    paddingVertical: 14,
+    paddingVertical: 12,
     borderRadius: 8,
     alignItems: "center",
   },
   modalButtonText: {
     fontWeight: "bold",
-    fontSize: 15,
+    fontSize: 14,
   },
   selectText: {
     fontSize: 18,

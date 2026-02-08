@@ -15,7 +15,7 @@ import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 
 export default function CartScreen() {
-  const { cartItems, removeFromCart, updateQuantity, getTotalPrice, clearCart, selectedCanteen } =
+  const { cartItems, removeFromCart, updateQuantity, clearCart, selectedCanteen } =
     React.useContext(CartContext);
   const { user } = React.useContext(AuthContext);
   const [loading, setLoading] = useState(false);
@@ -23,8 +23,14 @@ export default function CartScreen() {
   const colors = Colors[colorScheme ?? 'light'];
 
   // Cart items are already filtered by selectedCanteen (loaded per-canteen from Firebase)
-  // No additional filtering needed
-  const filteredCartItems = cartItems;
+  // But we add safeguard filtering to ensure no cross-canteen items slip through
+  const filteredCartItems = cartItems.filter(item => {
+    if (item.canteenId !== selectedCanteen) {
+      console.warn("⚠️ Removing item with wrong canteen:", { itemName: item.name, itemCanteen: item.canteenId, selectedCanteen });
+      return false;
+    }
+    return true;
+  });
 
   const handleCheckout = async (paymentMethod) => {
     if (filteredCartItems.length === 0) {
@@ -35,7 +41,15 @@ export default function CartScreen() {
     try {
       setLoading(true);
       const totalPrice = filteredCartItems.reduce((total, item) => total + item.price * item.quantity, 0);
-      console.log("🛒 Checkout initiated - Items:", filteredCartItems.length, "Total:", totalPrice, "Payment:", paymentMethod);
+      console.log("🛒 Checkout initiated - Canteen:", selectedCanteen, "Items:", filteredCartItems.length, "Total:", totalPrice, "Payment:", paymentMethod);
+      console.log("🛒 Cart item canteens:", filteredCartItems.map(i => ({ name: i.name, canteen: i.canteenId })));
+
+      // Additional validation: all items must be from selected canteen
+      const allItemsFromSelectedCanteen = filteredCartItems.every(item => item.canteenId === selectedCanteen);
+      if (!allItemsFromSelectedCanteen) {
+        Alert.alert("Error", "Cart contains items from different canteens. Please clear your cart and try again.");
+        return;
+      }
 
       await createPreOrder(
         user.uid,
@@ -102,7 +116,7 @@ export default function CartScreen() {
         </View>
         <TouchableOpacity
           style={[styles.checkoutButton, { backgroundColor: colors.buttonPrimary }]}
-          onPress={() => handleCheckout("online")}
+          onPress={() => handleCheckout("gcash")}
           disabled={loading}
         >
           {loading ? (
@@ -113,7 +127,7 @@ export default function CartScreen() {
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.payLaterButton, { backgroundColor: colors.textSecondary }]}
-          onPress={() => handleCheckout("later")}
+          onPress={() => handleCheckout("cashier")}
           disabled={loading}
         >
           {loading ? (

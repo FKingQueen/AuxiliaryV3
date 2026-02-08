@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -7,83 +7,661 @@ import {
   ActivityIndicator,
   Alert,
   ScrollView,
+  RefreshControl,
+  Modal,
+  Image,
+  FlatList,
+  Dimensions,
 } from "react-native";
+import LineChart from "react-native-chart-kit/dist/line-chart/LineChart";
 import { AuthContext } from "@/context/AuthContext";
+import { CartContext } from "@/context/CartContext";
 import { logoutUser } from "@/services/authService";
-import { getUserOrders, getUserPurchases, getUserProfile } from "@/services/firestoreService";
+import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, getSnackById, createPreOrder, getSnacksByCanteen } from "@/services/firestoreService";
 import { useRouter } from "expo-router";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 
 export default function AccountScreen() {
   const { user } = React.useContext(AuthContext);
+  const { selectedCanteen, addToCart } = React.useContext(CartContext);
   const router = useRouter();
   const [activeTab, setActiveTab] = useState("preorder");
   const [orders, setOrders] = useState([]);
   const [purchases, setPurchases] = useState([]);
   const [loading, setLoading] = useState(false);
   const [userProfile, setUserProfile] = useState(null);
+  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [detailsModalVisible, setDetailsModalVisible] = useState(false);
+  const [buyAgainModalVisible, setBuyAgainModalVisible] = useState(false);
+  const [selectedSnack, setSelectedSnack] = useState(null);
+  const [selectedQuantity, setSelectedQuantity] = useState(1);
+  const [snacks, setSnacks] = useState([]);
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
 
-  const fetchData = useCallback(async () => {
-    try {
-      setLoading(true);
-      if (activeTab === "preorder") {
-        console.log("📦 Fetching pre-orders for user:", user.uid);
-        const ordersData = await getUserOrders(user.uid);
-        console.log("✅ Fetched", ordersData.length, "pre-orders:", ordersData);
-        setOrders(ordersData);
-      } else if (activeTab === "purchases") {
-        console.log("🛍️ Fetching purchases for user:", user.uid);
-        const purchasesData = await getUserPurchases(user.uid);
-        console.log("✅ Fetched", purchasesData.length, "purchases");
-        setPurchases(purchasesData);
-      }
-    } catch (_error) {
-      console.error("❌ Error fetching data:", _error);
-      Alert.alert("Error", "Failed to fetch data");
-    } finally {
-      setLoading(false);
-    }
-  }, [activeTab, user]);
-
+  // Real-time subscriptions for orders and purchases
   useEffect(() => {
-    if (user) {
-      fetchData();
-      const fetchUserProfile = async () => {
-        try {
-          const profile = await getUserProfile(user.uid);
-          setUserProfile(profile);
-        } catch (error) {
-          console.error("Error fetching user profile:", error);
-        }
-      };
-      fetchUserProfile();
-    }
-  }, [user, activeTab, fetchData]);
+    if (!user?.uid) return;
+
+    setLoading(true);
+    console.log("🔴 Setting up real-time listeners for user:", user.uid);
+
+    // Subscribe to real-time order updates
+    const unsubOrders = subscribeToUserOrders(user.uid, (ordersData) => {
+      console.log("📦 Real-time: received", ordersData.length, "orders");
+      setOrders(ordersData);
+      setLoading(false);
+    });
+
+    // Subscribe to real-time purchase updates
+    const unsubPurchases = subscribeToUserPurchases(user.uid, (purchasesData) => {
+      console.log("🛍️ Real-time: received", purchasesData.length, "purchases");
+      setPurchases(purchasesData);
+      setLoading(false);
+    });
+
+    // Fetch user profile once
+    const fetchUserProfile = async () => {
+      try {
+        const profile = await getUserProfile(user.uid);
+        setUserProfile(profile);
+      } catch (error) {
+        console.error("Error fetching user profile:", error);
+      }
+    };
+    fetchUserProfile();
+
+    // Cleanup listeners on unmount or user change
+    return () => {
+      console.log("🔴 Cleaning up real-time listeners");
+      unsubOrders();
+      unsubPurchases();
+    };
+  }, [user?.uid]);
+
+  // Fetch snacks for recommendations
+  useEffect(() => {
+    const fetchSnacks = async () => {
+      if (!selectedCanteen) return;
+
+      try {
+        const snacksData = await getSnacksByCanteen(selectedCanteen);
+        setSnacks(snacksData);
+      } catch (error) {
+        console.error("Error fetching snacks:", error);
+      }
+    };
+    fetchSnacks();
+  }, [selectedCanteen]);
 
   const handleLogout = async () => {
     try {
       await logoutUser();
-      router.replace("/auth");
+      // Navigation handled by _layout.tsx auth state listener
     } catch (_error) {
       Alert.alert("Error", "Failed to logout");
     }
   };
 
-  const renderPreOrders = () => {
-    if (loading) {
-      return <ActivityIndicator size="large" color={colors.accentGreen} />;
+  // Helper: Aggregate expenses by month (last 6 months, all canteens)
+  const aggregateExpensesByMonth = (purchases) => {
+    const months = [];
+    const now = new Date();
+
+    // Generate last 6 months
+    for (let i = 5; i >= 0; i--) {
+      const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      months.push({
+        label: date.toLocaleDateString('en-US', { month: 'short' }),
+        month: date.getMonth(),
+        year: date.getFullYear(),
+        total: 0
+      });
     }
 
-    if (orders.length === 0) {
-      return <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No pre-orders yet</Text>;
+    // Aggregate purchases by month
+    purchases.forEach(purchase => {
+      const date = new Date(purchase.purchasedAt);
+      const month = date.getMonth();
+      const year = date.getFullYear();
+
+      const monthData = months.find(m => m.month === month && m.year === year);
+      if (monthData) {
+        monthData.total += purchase.totalPrice;
+      }
+    });
+
+    return months;
+  };
+
+  // Helper: Get recommended snacks based on budget and purchase frequency
+  const getRecommendedSnacks = (purchases, snacks, selectedCanteen) => {
+    // Calculate daily budget from 6-month average
+    const last6MonthsData = aggregateExpensesByMonth(purchases);
+    const totalExpense = last6MonthsData.reduce((sum, m) => sum + m.total, 0);
+    const avgMonthlyExpense = totalExpense / 6;
+    const dailyBudget = avgMonthlyExpense / 30;
+
+    // Get available snacks from selected canteen
+    const canteenSnacks = snacks.filter(snack =>
+      snack.available && snack.canteenId === selectedCanteen
+    );
+
+    // Count purchase frequency per snack
+    const frequencyMap = {};
+    purchases
+      .filter(p => p.canteenId === selectedCanteen)
+      .forEach(p => {
+        frequencyMap[p.snackId] = (frequencyMap[p.snackId] || 0) + 1;
+      });
+
+    let resultSnacks;
+
+    if (dailyBudget > 0) {
+      // Budget-based: filter by affordability, score by frequency + value
+      const affordableSnacks = canteenSnacks.filter(snack => snack.price <= dailyBudget);
+
+      if (affordableSnacks.length > 0) {
+        resultSnacks = affordableSnacks.map(snack => ({
+          ...snack,
+          frequency: frequencyMap[snack.id] || 0,
+          score: (frequencyMap[snack.id] || 0) * 2 + ((dailyBudget - snack.price) / dailyBudget)
+        }));
+      } else {
+        // Budget too low for any snack — show cheapest items
+        resultSnacks = canteenSnacks.map(snack => ({
+          ...snack,
+          frequency: frequencyMap[snack.id] || 0,
+          score: 1 / (snack.price || 1)
+        }));
+      }
+    } else {
+      // No purchase history — show cheapest available snacks
+      resultSnacks = canteenSnacks.map(snack => ({
+        ...snack,
+        frequency: frequencyMap[snack.id] || 0,
+        score: 1 / (snack.price || 1)
+      }));
+    }
+
+    // Sort by score descending and return top 5
+    return {
+      snacks: resultSnacks.sort((a, b) => b.score - a.score).slice(0, 5),
+      dailyBudget
+    };
+  };
+
+  const renderOrderDetailsModal = () => {
+    if (!selectedOrder) return null;
+
+    const itemsSubtotal = selectedOrder.items.reduce(
+      (total, item) => total + item.price * item.quantity,
+      0
+    );
+
+    return (
+      <Modal
+        visible={detailsModalVisible}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setDetailsModalVisible(false)}
+      >
+        <View style={[styles.detailsModalOverlay, { backgroundColor: "rgba(0, 0, 0, 0.6)" }]}>
+          <TouchableOpacity
+            style={{ flex: 1 }}
+            activeOpacity={1}
+            onPress={() => setDetailsModalVisible(false)}
+          />
+          <View
+            style={[
+              styles.detailsModalContent,
+              { backgroundColor: colors.backgroundSecondary },
+            ]}
+          >
+            <ScrollView contentContainerStyle={styles.detailsScrollContent}>
+              {/* Close Button */}
+              <TouchableOpacity
+                style={styles.detailsCloseButton}
+                onPress={() => setDetailsModalVisible(false)}
+              >
+                <Text style={{ fontSize: 28, color: colors.text }}>�</Text>
+              </TouchableOpacity>
+
+              {/* Order Header */}
+              <Text style={[styles.detailsTitle, { color: colors.text }]}>
+                Order Details
+              </Text>
+
+              {/* Order ID and Status */}
+              <View
+                style={[
+                  styles.detailsHeaderSection,
+                  { borderBottomColor: colors.divider },
+                ]}
+              >
+                <View style={styles.detailsRow}>
+                  <Text style={[styles.detailsLabel, { color: colors.textSecondary }]}>
+                    Order ID:
+                  </Text>
+                  <Text style={[styles.detailsValue, { color: colors.text }]}>
+                    {selectedOrder.id}
+                  </Text>
+                </View>
+                <View style={styles.detailsRow}>
+                  <Text style={[styles.detailsLabel, { color: colors.textSecondary }]}>
+                    Status:
+                  </Text>
+                  <Text
+                    style={[{
+                      color: selectedOrder.paymentStatus === "Paid" ? colors.accentGreen : "#dc3545",
+                      fontWeight: "bold",
+                      fontSize: 14,
+                    }]}
+                  >
+                    {selectedOrder.paymentStatus}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Date and Payment Method */}
+              <View
+                style={[
+                  styles.detailsInfoSection,
+                  { borderBottomColor: colors.divider },
+                ]}
+              >
+                <View style={styles.detailsRow}>
+                  <Text style={[styles.detailsLabel, { color: colors.textSecondary }]}>
+                    Date:
+                  </Text>
+                  <Text style={[styles.detailsValue, { color: colors.text }]}>
+                    {new Date(selectedOrder.createdAt).toLocaleDateString()}{" "}
+                    {new Date(selectedOrder.createdAt).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </Text>
+                </View>
+                <View style={styles.detailsRow}>
+                  <Text style={[styles.detailsLabel, { color: colors.textSecondary }]}>
+                    Payment Method:
+                  </Text>
+                  <Text style={[styles.detailsValue, { color: colors.text }]}>
+                    {selectedOrder.paymentMethod === "cashier"
+                      ? "💰 Pay at Cashier"
+                      : "📱 GCash"}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Items Section */}
+              <View
+                style={[
+                  styles.detailsItemsSection,
+                  { borderBottomColor: colors.divider },
+                ]}
+              >
+                <Text style={[styles.detailsSectionTitle, { color: colors.text }]}>
+                  Items Ordered
+                </Text>
+                {selectedOrder.items && selectedOrder.items.length > 0 ? (
+                  selectedOrder.items.map((item, index) => (
+                    <View key={index} style={styles.detailsItemRow}>
+                      <View style={styles.detailsItemInfo}>
+                        <Text style={[styles.detailsItemName, { color: colors.text }]}>
+                          {item.name}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.detailsItemQuantity,
+                            { color: colors.textSecondary },
+                          ]}
+                        >
+                          {item.quantity}x @ ₱{item.price.toFixed(2)} each
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.detailsItemPrice,
+                          { color: colors.accentGreen },
+                        ]}
+                      >
+                        ₱{(item.price * item.quantity).toFixed(2)}
+                      </Text>
+                    </View>
+                  ))
+                ) : (
+                  <Text style={[styles.noItems, { color: colors.textSecondary }]}>
+                    No items
+                  </Text>
+                )}
+              </View>
+
+              {/* Price Breakdown */}
+              <View style={styles.detailsPriceSection}>
+                <View style={styles.priceRow}>
+                  <Text style={[styles.priceLabel, { color: colors.textSecondary }]}>
+                    Subtotal:
+                  </Text>
+                  <Text style={[styles.priceValue, { color: colors.text }]}>
+                    ₱{itemsSubtotal.toFixed(2)}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.priceRow,
+                    styles.totalRow,
+                    { borderTopColor: colors.divider },
+                  ]}
+                >
+                  <Text
+                    style={[styles.totalLabel, { color: colors.text }]}
+                  >
+                    Total:
+                  </Text>
+                  <Text
+                    style={[styles.totalPrice, { color: colors.accentGreen }]}
+                  >
+                    ₱{selectedOrder.totalPrice.toFixed(2)}
+                  </Text>
+                </View>
+              </View>
+            </ScrollView>
+
+            {/* Action Buttons */}
+            <View style={styles.detailsButtonContainer}>
+              <TouchableOpacity
+                style={[
+                  styles.detailsButton,
+                  { backgroundColor: colors.buttonSecondary },
+                ]}
+                onPress={() => setDetailsModalVisible(false)}
+              >
+                <Text style={[styles.detailsButtonText, { color: colors.text }]}>
+                  Close
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.detailsButton, { backgroundColor: colors.accentGreen }]}
+                onPress={() => {
+                  Alert.alert(
+                    "Order Copied",
+                    `Order ID copied to clipboard: ${selectedOrder.id}`
+                  );
+                }}
+              >
+                <Text
+                  style={[styles.detailsButtonText, { color: colors.buttonText }]}
+                >
+                  📋 Copy Order ID
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+          <TouchableOpacity
+            style={{ flex: 1 }}
+            activeOpacity={1}
+            onPress={() => setDetailsModalVisible(false)}
+          />
+        </View>
+      </Modal>
+    );
+  };
+
+  const handleBuyAgain = async (purchase) => {
+    try {
+      console.log("🛒 Fetching snack for Buy Again:", purchase.snackId, "from canteen:", purchase.canteenId);
+
+      const snack = await getSnackById(purchase.snackId, purchase.canteenId);
+
+      if (!snack) {
+        Alert.alert("Error", "This item is no longer available");
+        return;
+      }
+
+      setSelectedSnack(snack);
+      setSelectedQuantity(1);
+      setBuyAgainModalVisible(true);
+    } catch (error) {
+      console.error("❌ Error fetching snack:", error);
+      Alert.alert("Error", "Failed to load item details");
+    }
+  };
+
+  const handleAddToCart = (snack) => {
+    addToCart(snack);
+    Alert.alert("Success", `${snack.name} added to cart`);
+    setBuyAgainModalVisible(false);
+  };
+
+  const handleOrderNow = (snack) => {
+    Alert.alert(
+      "Payment Method",
+      "How would you like to pay for your order?",
+      [
+        {
+          text: "Cancel",
+          onPress: () => console.log("Order cancelled"),
+          style: "cancel",
+        },
+        {
+          text: "💰 Pay at Cashier",
+          onPress: () => proceedWithOrder(snack, "cashier"),
+        },
+        {
+          text: "📱 GCash",
+          onPress: () => proceedWithOrder(snack, "gcash"),
+        },
+      ]
+    );
+  };
+
+  const proceedWithOrder = async (snack, paymentMethod) => {
+    try {
+      if (!user || !user.uid) {
+        Alert.alert("Error", "User not authenticated");
+        return;
+      }
+
+      if (!snack.canteenId) {
+        console.warn("⚠️ Snack missing canteenId:", snack.name);
+        Alert.alert("Error", "Snack data is incomplete. Please try again.");
+        return;
+      }
+
+      if (snack.canteenId !== selectedCanteen) {
+        console.error("❌ Snack canteen mismatch:", { snackCanteen: snack.canteenId, selectedCanteen });
+        Alert.alert("Error", "Snack is from a different canteen. Please select the correct canteen.");
+        return;
+      }
+
+      const totalPrice = snack.price * selectedQuantity;
+      console.log("📦 Creating order for snack:", snack.name, "Quantity:", selectedQuantity, "Canteen:", snack.canteenId, "Payment method:", paymentMethod);
+
+      const order = await createPreOrder(
+        user.uid,
+        [{ ...snack, quantity: selectedQuantity }],
+        totalPrice,
+        paymentMethod
+      );
+
+      console.log("✅ Order created successfully:", order.id);
+
+      Alert.alert(
+        "Order Confirmed",
+        `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: ${paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 GCash"}\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
+        [
+          {
+            text: "OK",
+            onPress: () => {
+              setBuyAgainModalVisible(false);
+            },
+          },
+        ]
+      );
+    } catch (error) {
+      console.error("❌ Error creating order:", error);
+      Alert.alert("Error", "Failed to place order");
+    }
+  };
+
+  const renderBuyAgainModal = () => (
+    <Modal
+      animationType="fade"
+      transparent={true}
+      visible={buyAgainModalVisible}
+      onRequestClose={() => setBuyAgainModalVisible(false)}
+    >
+      <View style={styles.modalOverlay}>
+        <View style={[styles.modalContent, { backgroundColor: colors.backgroundSecondary }]}>
+          {selectedSnack && (
+            <>
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={() => setBuyAgainModalVisible(false)}
+              >
+                <Text style={{ fontSize: 28, color: colors.text }}>×</Text>
+              </TouchableOpacity>
+
+              <Image
+                source={{ uri: selectedSnack.image }}
+                style={styles.modalSnackImage}
+              />
+
+              <Text style={[styles.modalSnackName, { color: colors.text }]}>
+                {selectedSnack.name}
+              </Text>
+
+              <Text style={[styles.modalSnackPrice, { color: colors.accentGreen }]}>
+                ₱{selectedSnack.price.toFixed(2)}
+              </Text>
+
+              <Text style={[styles.modalSnackDescription, { color: colors.textSecondary }]}>
+                {selectedSnack.description}
+              </Text>
+
+              <View style={styles.infoContainer}>
+                <View style={styles.infoRow}>
+                  <Text style={[styles.infoLabel, { color: colors.text }]}>Category:</Text>
+                  <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
+                    {selectedSnack.category}
+                  </Text>
+                </View>
+
+                <View style={styles.infoRow}>
+                  <Text style={[styles.infoLabel, { color: colors.text }]}>Available:</Text>
+                  <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
+                    {selectedSnack.available ? "Yes" : "No"}
+                  </Text>
+                </View>
+
+                <View style={styles.infoRow}>
+                  <Text style={[styles.infoLabel, { color: colors.text }]}>Stock:</Text>
+                  <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
+                    {selectedSnack.quantity} left
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.quantityContainer}>
+                <Text style={[styles.quantityLabel, { color: colors.text }]}>Quantity:</Text>
+                <View style={styles.quantitySelector}>
+                  <TouchableOpacity
+                    style={[styles.quantityButton, { backgroundColor: colors.buttonSecondary }]}
+                    onPress={() => setSelectedQuantity(Math.max(1, selectedQuantity - 1))}
+                  >
+                    <Text style={[styles.quantityButtonText, { color: colors.text }]}>−</Text>
+                  </TouchableOpacity>
+                  <Text style={[styles.quantityValue, { color: colors.text }]}>{selectedQuantity}</Text>
+                  <TouchableOpacity
+                    style={[styles.quantityButton, { backgroundColor: colors.buttonSecondary }]}
+                    onPress={() => setSelectedQuantity(selectedQuantity + 1)}
+                  >
+                    <Text style={[styles.quantityButtonText, { color: colors.text }]}>+</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.totalPriceContainer}>
+                <Text style={[styles.totalPriceLabel, { color: colors.textSecondary }]}>Total Price:</Text>
+                <Text style={[styles.totalPriceValue, { color: colors.accentGreen }]}>
+                  ₱{(selectedSnack.price * selectedQuantity).toFixed(2)}
+                </Text>
+              </View>
+
+              <View style={styles.modalButtonContainer}>
+                <TouchableOpacity
+                  style={[styles.modalButton, { backgroundColor: colors.buttonPrimary }]}
+                  onPress={() => handleAddToCart(selectedSnack)}
+                >
+                  <Text style={[styles.modalButtonText, { color: colors.buttonText }]}>
+                    Add to Cart
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.modalButton, { backgroundColor: colors.accentGreen }]}
+                  onPress={() => handleOrderNow(selectedSnack)}
+                >
+                  <Text style={[styles.modalButtonText, { color: colors.buttonText }]}>
+                    Order Now
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+
+  const renderPreOrders = () => {
+    if (loading) {
+      return (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={colors.accentGreen} />
+          <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading orders...</Text>
+        </View>
+      );
+    }
+
+    // Use selectedCanteen from CartContext (synced in real-time when canteen changes in Header)
+    const currentCanteen = selectedCanteen || "CAFSD";
+    console.log("?? Filtering pre-orders for canteen:", currentCanteen, "Total orders:", orders.length, "Source: CartContext");
+
+    // Filter orders: only show UNPAID orders from selected canteen
+    const filteredOrders = orders.filter((order) => {
+      // Exclude paid orders - they go to purchases
+      if (order.paymentStatus === "Paid") {
+        console.log("? Order", order.id.slice(0, 8), "filtered out. Status: PAID");
+        return false;
+      }
+
+      // Check if order has items from selected canteen
+      const hasMatchingItem = order.items && order.items.some((item) => item.canteenId === currentCanteen);
+      if (!hasMatchingItem && order.items) {
+        console.log("? Order", order.id.slice(0, 8), "filtered out. Items canteens:", order.items.map(i => i.canteenId));
+      }
+      return hasMatchingItem;
+    });
+    console.log("? Filtered pre-orders for", currentCanteen, ":", filteredOrders.length);
+
+    if (filteredOrders.length === 0) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No pre-orders yet for {currentCanteen || "your canteen"}</Text>
+          <Text style={[styles.subText, { color: colors.textSecondary }]}>Orders update automatically when status changes</Text>
+        </View>
+      );
     }
 
     return (
-      <ScrollView contentContainerStyle={styles.listContent}>
-        {orders.map((order) => (
+      <ScrollView
+        contentContainerStyle={styles.listContent}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { }} />}
+      >
+        {filteredOrders.map((order) => (
           <View key={order.id} style={[styles.orderCard, { backgroundColor: colors.backgroundSecondary }]}>
             <View style={styles.orderHeader}>
               <Text style={[styles.orderId, { color: colors.text }]}>Order #{order.id.slice(0, 8)}</Text>
@@ -102,34 +680,60 @@ export default function AccountScreen() {
               {new Date(order.createdAt).toLocaleDateString()}
             </Text>
 
-            {/* Display ordered items/snacks */}
+            {/* Display ordered items/snacks - only from selected canteen */}
             <View style={styles.itemsContainer}>
               <Text style={[styles.itemsLabel, { color: colors.text }]}>Items:</Text>
               {order.items && order.items.length > 0 ? (
-                order.items.map((item, index) => (
-                  <View key={index} style={styles.itemRow}>
-                    <Text style={[styles.itemName, { color: colors.text }]}>
-                      {item.name} x{item.quantity}
-                    </Text>
-                    <Text style={[styles.itemPrice, { color: colors.accentGreen }]}>
-                      ₱{(item.price * item.quantity).toFixed(2)}
-                    </Text>
-                  </View>
-                ))
+                order.items
+                  .filter((item) => item.canteenId === selectedCanteen)
+                  .map((item, index) => (
+                    <View key={index} style={styles.itemRow}>
+                      <Text style={[styles.itemName, { color: colors.text }]}>
+                        {item.name} x{item.quantity} @ ₱{item.price.toFixed(2)} each
+                      </Text>
+                      <Text style={[styles.itemPrice, { color: colors.accentGreen }]}>
+                        ₱{(item.price * item.quantity).toFixed(2)}
+                      </Text>
+                    </View>
+                  ))
               ) : (
                 <Text style={[styles.noItems, { color: colors.textSecondary }]}>No items</Text>
               )}
             </View>
 
-            <Text style={[styles.orderTotal, { color: colors.accentGreen }]}>
-              Total: ₱{order.totalPrice.toFixed(2)}
-            </Text>
+            {/* Calculate total for only items from selected canteen */}
+            {(() => {
+              const canteenItemsTotal = order.items
+                .filter((item) => item.canteenId === selectedCanteen)
+                .reduce((sum, item) => sum + item.price * item.quantity, 0);
+              return (
+                <Text style={[styles.orderTotal, { color: colors.accentGreen }]}>
+                  Total: ₱{canteenItemsTotal.toFixed(2)}
+                </Text>
+              );
+            })()}
             <Text style={[styles.paymentMethod, { color: colors.textSecondary }]}>
               Payment: {order.paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 GCash"}
             </Text>
-            <TouchableOpacity style={[styles.viewButton, { backgroundColor: colors.buttonPrimary }]}>
-              <Text style={[styles.viewButtonText, { color: colors.buttonText }]}>View Details</Text>
-            </TouchableOpacity>
+            <View style={styles.buttonRow}>
+              <TouchableOpacity
+                style={[styles.qrcodeButton, { backgroundColor: "#d0e8d0", flex: 1 }]}
+                onPress={() => {
+                  // QRcode functionality will be added here
+                }}
+              >
+                <Text style={[styles.qrcodeButtonText, { color: colors.text }]}>QRcode</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.viewButton, { backgroundColor: colors.buttonPrimary, flex: 1 }]}
+                onPress={() => {
+                  setSelectedOrder(order);
+                  setDetailsModalVisible(true);
+                }}
+              >
+                <Text style={[styles.viewButtonText, { color: colors.buttonText }]}>View Details</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         ))}
       </ScrollView>
@@ -141,15 +745,57 @@ export default function AccountScreen() {
       return <ActivityIndicator size="large" color={colors.accentGreen} />;
     }
 
-    if (purchases.length === 0) {
-      return <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No purchases yet</Text>;
+    // Use selectedCanteen from CartContext (synced in real-time when canteen changes in Header)
+    const currentCanteen = selectedCanteen || "CAFSD";
+    console.log("?? Filtering purchases for canteen:", currentCanteen, "Total purchases:", purchases.length, "Source: CartContext");
+
+    // Log ALL purchases to see exact structure
+    purchases.slice(0, 3).forEach((purchase, idx) => {
+      console.log(`?? Purchase ${idx}:`, {
+        id: purchase.id?.slice(0, 8),
+        snackName: purchase.snackName,
+        canteenId: purchase.canteenId,
+        hasItems: Array.isArray(purchase.items),
+      });
+    });
+
+    // Filter purchases based on selected canteen
+    const filteredPurchases = purchases.filter((purchase) => {
+      // Purchases can be individual items or orders with items array
+      if (purchase.items && Array.isArray(purchase.items)) {
+        // Order-type purchase with items array
+        const hasMatchingItem = purchase.items.some((item) => item.canteenId === currentCanteen);
+        if (!hasMatchingItem) {
+          console.log("? Purchase", purchase.id.slice(0, 8), "filtered out. Items canteens:", purchase.items.map(i => i.canteenId));
+        }
+        return hasMatchingItem;
+      } else if (purchase.canteenId) {
+        // Individual item purchase with top-level canteenId
+        const match = purchase.canteenId === currentCanteen;
+        const purchaseCanteenLength = purchase.canteenId?.length || 0;
+        const currentCanteenLength = currentCanteen?.length || 0;
+        if (!match) {
+          console.log(`?? Purchase ${purchase.id.slice(0, 8)}: canteen='${purchase.canteenId}'(len=${purchaseCanteenLength}) vs selected='${currentCanteen}'(len=${currentCanteenLength}) MISMATCH`);
+        } else {
+          console.log(`? Purchase ${purchase.id.slice(0, 8)}: canteen='${purchase.canteenId}' MATCHES '${currentCanteen}'`);
+        }
+        return match;
+      }
+      // If no canteenId info, show it (fallback)
+      console.log("?? Purchase", purchase.id.slice(0, 8), "has NO canteenId field, showing anyway");
+      return true;
+    });
+    console.log("? Filtered purchases for", currentCanteen, ":", filteredPurchases.length);
+
+    if (filteredPurchases.length === 0) {
+      return <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No purchases yet for {currentCanteen || "your canteen"}</Text>;
     }
 
     return (
       <ScrollView contentContainerStyle={styles.listContent}>
-        {purchases.map((purchase) => (
+        {filteredPurchases.map((purchase) => (
           <View key={purchase.id} style={[styles.purchaseCard, { backgroundColor: colors.backgroundSecondary }]}>
-            <Text style={[styles.purchaseName, { color: colors.text }]}>Snack</Text>
+            <Text style={[styles.purchaseName, { color: colors.text }]}>{purchase.snackName || "Snack"}</Text>
             <Text style={[styles.purchaseDetails, { color: colors.textSecondary }]}>
               Qty: {purchase.quantity} | ₱{purchase.price.toFixed(2)} each
             </Text>
@@ -157,9 +803,12 @@ export default function AccountScreen() {
               Total: ₱{purchase.totalPrice.toFixed(2)}
             </Text>
             <Text style={[styles.purchaseDate, { color: colors.textSecondary }]}>
-              {new Date(purchase.purchasedAt).toLocaleDateString()}
+              {new Date(purchase.purchasedAt).toLocaleDateString()} • {purchase.canteenId || "Unknown Canteen"}
             </Text>
-            <TouchableOpacity style={[styles.buyAgainButton, { backgroundColor: colors.buttonPrimary }]}>
+            <TouchableOpacity
+              style={[styles.buyAgainButton, { backgroundColor: colors.buttonPrimary }]}
+              onPress={() => handleBuyAgain(purchase)}
+            >
               <Text style={[styles.buyAgainText, { color: colors.buttonText }]}>Buy Again</Text>
             </TouchableOpacity>
           </View>
@@ -169,25 +818,113 @@ export default function AccountScreen() {
   };
 
   const renderAnalytics = () => {
-    const monthlyExpense = purchases.reduce(
-      (total, purchase) => total + purchase.totalPrice,
-      0
+    // Get 6-month data for chart (all canteens)
+    const monthlyData = aggregateExpensesByMonth(purchases);
+
+    // Get recommendations (per selected canteen)
+    const { snacks: recommendedSnacks, dailyBudget } = getRecommendedSnacks(
+      purchases,
+      snacks,
+      selectedCanteen
     );
+
+    const screenWidth = Dimensions.get('window').width;
 
     return (
       <ScrollView contentContainerStyle={styles.analyticsContent}>
-        <View style={[styles.analyticsCard, { backgroundColor: colors.backgroundSecondary }]}>
-          <Text style={[styles.analyticsLabel, { color: colors.textSecondary }]}>Total Monthly Expense</Text>
-          <Text style={[styles.analyticsValue, { color: colors.accentGreen }]}>₱{monthlyExpense.toFixed(2)}</Text>
+        {/* Monthly Expense Chart */}
+        <View style={[styles.chartContainer, { backgroundColor: colors.backgroundSecondary }]}>
+          <Text style={[styles.chartTitle, { color: colors.text }]}>6-Month Expense Trend</Text>
+          <Text style={[styles.chartSubtitle, { color: colors.textSecondary }]}>All Canteens</Text>
+          <LineChart
+            data={{
+              labels: monthlyData.map(m => m.label),
+              datasets: [{
+                data: monthlyData.map(m => m.total || 0.01)
+              }]
+            }}
+            width={screenWidth - 60}
+            height={220}
+            chartConfig={{
+              backgroundColor: colors.backgroundSecondary,
+              backgroundGradientFrom: colors.backgroundSecondary,
+              backgroundGradientTo: colors.backgroundSecondary,
+              decimalPlaces: 0,
+              color: (opacity = 1) => colors.accentGreen,
+              labelColor: (opacity = 1) => colors.textSecondary,
+              style: {
+                borderRadius: 8
+              },
+              propsForDots: {
+                r: "4",
+                strokeWidth: "2",
+                stroke: colors.accentGreen
+              }
+            }}
+            bezier
+            style={styles.chart}
+          />
         </View>
-        <View style={[styles.analyticsCard, { backgroundColor: colors.backgroundSecondary }]}>
-          <Text style={[styles.analyticsLabel, { color: colors.textSecondary }]}>Total Orders</Text>
-          <Text style={[styles.analyticsValue, { color: colors.accentGreen }]}>{orders.length}</Text>
-        </View>
-        <View style={[styles.analyticsCard, { backgroundColor: colors.backgroundSecondary }]}>
-          <Text style={[styles.analyticsLabel, { color: colors.textSecondary }]}>Total Purchases</Text>
-          <Text style={[styles.analyticsValue, { color: colors.accentGreen }]}>{purchases.length}</Text>
-        </View>
+
+        {/* Recommended Snacks */}
+        {recommendedSnacks.length > 0 && (
+          <View style={styles.recommendedSection}>
+            <View style={styles.recommendedHeader}>
+              <Text style={[styles.recommendedTitle, { color: colors.text }]}>
+                Recommended For You
+              </Text>
+              {dailyBudget > 0 && (
+                <Text style={[styles.budgetLabel, { color: colors.textSecondary }]}>
+                  Daily Budget: ₱{dailyBudget.toFixed(2)}
+                </Text>
+              )}
+            </View>
+            <Text style={[styles.recommendedSubtitle, { color: colors.textSecondary }]}>
+              {dailyBudget > 0
+                ? `Based on your spending habits • ${selectedCanteen}`
+                : `Best value picks • ${selectedCanteen}`
+              }
+            </Text>
+            <FlatList
+              data={recommendedSnacks}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={styles.recommendedList}
+              renderItem={({ item }) => (
+                <View style={[styles.recommendedCard, { backgroundColor: colors.backgroundSecondary }]}>
+                  {item.image ? (
+                    <Image source={{ uri: item.image }} style={styles.recommendedImage} />
+                  ) : (
+                    <View style={[styles.recommendedImagePlaceholder, { backgroundColor: colors.borderAccent }]}>
+                      <Text style={{ fontSize: 28 }}>🍽️</Text>
+                    </View>
+                  )}
+                  <Text style={[styles.recommendedName, { color: colors.text }]} numberOfLines={2}>
+                    {item.name}
+                  </Text>
+                  <Text style={[styles.recommendedPrice, { color: colors.accentGreen }]}>
+                    ₱{item.price.toFixed(2)}
+                  </Text>
+                  {item.frequency > 0 && (
+                    <Text style={[styles.frequencyBadge, { color: colors.textSecondary }]}>
+                      Bought {item.frequency}x
+                    </Text>
+                  )}
+                  <TouchableOpacity
+                    style={[styles.addToCartBtnSmall, { backgroundColor: colors.buttonPrimary }]}
+                    onPress={() => {
+                      addToCart(item, 1);
+                      Alert.alert("Success", `${item.name} added to cart`);
+                    }}
+                  >
+                    <Text style={[styles.addToCartBtnText, { color: colors.buttonText }]}>+ Cart</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            />
+          </View>
+        )}
       </ScrollView>
     );
   };
@@ -258,6 +995,10 @@ export default function AccountScreen() {
         {activeTab === "preorder" && renderPreOrders()}
         {activeTab === "purchases" && renderPurchases()}
         {activeTab === "analytics" && renderAnalytics()}
+        {/* Order Details Modal */}
+        {renderOrderDetailsModal()}
+        {/* Buy Again Modal */}
+        {renderBuyAgainModal()}
       </View>
     </View>
   );
@@ -323,6 +1064,32 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 20,
   },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingVertical: 40,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
+  },
+  emptyContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingVertical: 40,
+  },
+  refreshButton: {
+    marginTop: 20,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  refreshButtonText: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
   orderCard: {
     marginBottom: 10,
     padding: 15,
@@ -361,6 +1128,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   viewButtonText: {
+    fontWeight: "bold",
+  },
+  buttonRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 10,
+  },
+  qrcodeButton: {
+    paddingVertical: 8,
+    borderRadius: 5,
+    alignItems: "center",
+  },
+  qrcodeButtonText: {
     fontWeight: "bold",
   },
   purchaseCard: {
@@ -421,6 +1201,111 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: "bold",
   },
+  chartContainer: {
+    marginTop: 10,
+    marginBottom: 15,
+    padding: 20,
+    borderRadius: 8,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 3,
+    elevation: 3,
+    alignItems: "center",
+  },
+  chartTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    marginBottom: 5,
+  },
+  chartSubtitle: {
+    fontSize: 12,
+    marginBottom: 15,
+  },
+  chart: {
+    marginVertical: 8,
+    borderRadius: 8,
+  },
+  recommendedSection: {
+    marginTop: 10,
+    marginBottom: 15,
+  },
+  recommendedHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 5,
+    paddingHorizontal: 5,
+  },
+  recommendedTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+  },
+  budgetLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  recommendedSubtitle: {
+    fontSize: 12,
+    marginBottom: 15,
+    paddingHorizontal: 5,
+  },
+  recommendedList: {
+    paddingHorizontal: 5,
+    paddingBottom: 5,
+  },
+  recommendedCard: {
+    width: 140,
+    marginRight: 12,
+    borderRadius: 12,
+    overflow: "hidden",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  recommendedImage: {
+    width: "100%",
+    height: 110,
+  },
+  recommendedImagePlaceholder: {
+    width: "100%",
+    height: 110,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  recommendedName: {
+    fontSize: 13,
+    fontWeight: "600",
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    height: 42,
+  },
+  recommendedPrice: {
+    fontSize: 15,
+    fontWeight: "bold",
+    paddingHorizontal: 10,
+    paddingBottom: 4,
+  },
+  frequencyBadge: {
+    fontSize: 10,
+    fontStyle: "italic",
+    paddingHorizontal: 10,
+    paddingBottom: 4,
+  },
+  addToCartBtnSmall: {
+    marginHorizontal: 10,
+    marginBottom: 10,
+    marginTop: 4,
+    paddingVertical: 8,
+    borderRadius: 6,
+    alignItems: "center",
+  },
+  addToCartBtnText: {
+    fontSize: 12,
+    fontWeight: "bold",
+  },
   itemsContainer: {
     marginVertical: 10,
     paddingVertical: 8,
@@ -454,5 +1339,282 @@ const styles = StyleSheet.create({
   paymentMethod: {
     fontSize: 12,
     marginBottom: 10,
+  },
+  detailsModalOverlay: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  detailsModalContent: {
+    width: "90%",
+    maxHeight: "80%",
+    borderRadius: 16,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 10,
+    overflow: "hidden",
+  },
+  detailsScrollContent: {
+    padding: 20,
+  },
+  detailsCloseButton: {
+    alignSelf: "flex-end",
+    width: 40,
+    height: 40,
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 10,
+    marginRight: -10,
+  },
+  detailsTitle: {
+    fontSize: 22,
+    fontWeight: "bold",
+    marginBottom: 20,
+    textAlign: "center",
+  },
+  detailsHeaderSection: {
+    borderBottomWidth: 1,
+    paddingBottom: 15,
+    marginBottom: 15,
+  },
+  detailsInfoSection: {
+    borderBottomWidth: 1,
+    paddingBottom: 15,
+    marginBottom: 15,
+  },
+  detailsItemsSection: {
+    borderBottomWidth: 1,
+    paddingBottom: 15,
+    marginBottom: 15,
+  },
+  detailsPriceSection: {
+    marginBottom: 20,
+  },
+  detailsRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 10,
+  },
+  detailsLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    flex: 1,
+  },
+  detailsValue: {
+    fontSize: 13,
+    fontWeight: "500",
+    flex: 1,
+    textAlign: "right",
+  },
+  detailsSectionTitle: {
+    fontSize: 15,
+    fontWeight: "bold",
+    marginBottom: 12,
+  },
+  detailsItemRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: "rgba(0, 0, 0, 0.02)",
+  },
+  detailsItemInfo: {
+    flex: 1,
+  },
+  detailsItemName: {
+    fontSize: 13,
+    fontWeight: "600",
+    marginBottom: 4,
+  },
+  detailsItemQuantity: {
+    fontSize: 11,
+  },
+  detailsItemPrice: {
+    fontSize: 13,
+    fontWeight: "bold",
+    marginLeft: 10,
+  },
+  priceRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  totalRow: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 2,
+  },
+  priceLabel: {
+    fontSize: 13,
+    fontWeight: "500",
+  },
+  priceValue: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  totalLabel: {
+    fontSize: 15,
+    fontWeight: "bold",
+  },
+  totalPrice: {
+    fontSize: 18,
+    fontWeight: "bold",
+  },
+  detailsButtonContainer: {
+    flexDirection: "row",
+    gap: 10,
+    padding: 15,
+    borderTopWidth: 1,
+    borderTopColor: "#CCCCCC",
+  },
+  detailsButton: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  detailsButtonText: {
+    fontWeight: "bold",
+    fontSize: 14,
+  },
+  // Buy Again Modal Styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  modalContent: {
+    width: "85%",
+    borderRadius: 16,
+    padding: 16,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 10,
+  },
+  closeButton: {
+    alignSelf: "flex-end",
+    width: 36,
+    height: 36,
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 4,
+  },
+  modalSnackImage: {
+    width: "100%",
+    height: 180,
+    borderRadius: 12,
+    marginBottom: 12,
+    resizeMode: "cover",
+  },
+  modalSnackName: {
+    fontSize: 20,
+    fontWeight: "bold",
+    marginBottom: 4,
+  },
+  modalSnackPrice: {
+    fontSize: 18,
+    fontWeight: "bold",
+    marginBottom: 8,
+  },
+  modalSnackDescription: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 10,
+  },
+  infoContainer: {
+    marginVertical: 8,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: "#CCCCCC",
+  },
+  infoRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginVertical: 3,
+  },
+  infoLabel: {
+    fontWeight: "600",
+    fontSize: 12,
+  },
+  infoValue: {
+    fontSize: 12,
+  },
+  quantityContainer: {
+    marginVertical: 8,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: "#CCCCCC",
+  },
+  quantityLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    marginBottom: 6,
+  },
+  quantitySelector: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 14,
+  },
+  quantityButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 8,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  quantityButtonText: {
+    fontSize: 18,
+    fontWeight: "bold",
+  },
+  quantityValue: {
+    fontSize: 16,
+    fontWeight: "bold",
+    minWidth: 36,
+    textAlign: "center",
+  },
+  totalPriceContainer: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginVertical: 8,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    borderColor: "#CCCCCC",
+  },
+  totalPriceLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  totalPriceValue: {
+    fontSize: 18,
+    fontWeight: "bold",
+  },
+  modalButtonContainer: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 10,
+  },
+  modalButton: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  modalButtonText: {
+    fontWeight: "bold",
+    fontSize: 14,
   },
 });

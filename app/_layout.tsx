@@ -17,13 +17,20 @@ export const unstable_settings = {
 function RootLayoutNav() {
   const { user, loading } = React.useContext(AuthContext);
   const router = useRouter();
+  const prevAuthState = React.useRef<boolean | null>(null);
 
   console.log("RootLayoutNav - User:", user?.email || "No user", "Loading:", loading);
 
   useEffect(() => {
-    if (!loading) {
-      console.log("Auth loading complete, user:", user?.email || "No user");
-      if (user) {
+    if (loading) return;
+
+    const isAuthenticated = !!user;
+
+    // Only navigate when auth state actually changes (or on first load)
+    if (prevAuthState.current !== isAuthenticated) {
+      prevAuthState.current = isAuthenticated;
+
+      if (isAuthenticated) {
         console.log("User authenticated, navigating to home");
         router.replace("/(tabs)");
       } else {
@@ -31,7 +38,7 @@ function RootLayoutNav() {
         router.replace("/auth");
       }
     }
-  }, [user, loading, router]);
+  }, [user, loading]);
 
   if (loading) {
     return (

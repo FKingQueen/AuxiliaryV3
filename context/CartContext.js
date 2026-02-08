@@ -21,15 +21,30 @@ export const CartProvider = ({ children }) => {
     // Update selectedCanteen when user's defaultCanteen is loaded
     // This MUST run before the cart loading effect
     useEffect(() => {
+        console.log("🟢 Canteen init effect triggered. User:", {
+            hasUser: !!user,
+            uid: user?.uid?.slice(0, 4),
+            defaultCanteen: user?.defaultCanteen,
+        });
         if (user && user.defaultCanteen) {
-            console.log("🏪 Setting selected canteen from user profile:", user.defaultCanteen);
-            setSelectedCanteen(user.defaultCanteen);
+            // Only update if the value actually changed - prevents double-triggering
+            // when Header already called setSelectedCanteen directly
+            setSelectedCanteen(prev => {
+                if (prev === user.defaultCanteen) {
+                    console.log("🎪 Canteen already set to", user.defaultCanteen, "- skipping");
+                    return prev;
+                }
+                console.log("🎪 Setting selected canteen from user.defaultCanteen:", user.defaultCanteen);
+                return user.defaultCanteen;
+            });
         } else if (user && !user.defaultCanteen) {
             // User is loaded but has no defaultCanteen, use fallback
-            console.log("🏪 No defaultCanteen, using fallback: CAFSD");
-            setSelectedCanteen("CAFSD");
+            console.log("🎪 No defaultCanteen on user object, using fallback: CAFSD");
+            setSelectedCanteen(prev => prev || "CAFSD");
+        } else {
+            console.log("🎪 Waiting for user to load...");
         }
-    }, [user?.uid]); // Only re-run when user.uid changes (login/logout)
+    }, [user?.defaultCanteen, user?.uid]); // Watch both uid and defaultCanteen
 
     // Load cart from Firebase when BOTH user is ready AND selectedCanteen is set
     useEffect(() => {
@@ -42,9 +57,14 @@ export const CartProvider = ({ children }) => {
                     // This prevents the save effect from firing with old data to new canteen
                     setHasLoadedFromFirebase(false);
                     setIsLoading(true);
+
+                    // Clear cart items immediately when switching canteens to prevent mixing items
+                    setCartItems([]);
+                    console.log("🧹 Cleared cart, switching to canteen:", selectedCanteen);
+
                     console.log("📦 Loading cart from Firebase for canteen:", selectedCanteen);
                     const savedCart = await loadCartFromFirebase(user.uid, selectedCanteen);
-                    console.log("📦 Loaded", savedCart.length, "items from cart");
+                    console.log("📦 Loaded", savedCart.length, "items from", selectedCanteen, "items canteenIds:", savedCart.map(i => i.canteenId));
                     setCartItems(savedCart);
                     setHasLoadedFromFirebase(true); // Mark load as complete AFTER data is loaded
                 } catch (error) {
