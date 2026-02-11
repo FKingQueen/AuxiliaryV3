@@ -13,6 +13,8 @@ import {
   ScrollView,
 } from "react-native";
 import { getSnacksByCanteen, createPreOrder } from "@/services/firestoreService";
+import { createQRPayment } from "@/services/paymentService";
+import QRPaymentModal from "@/components/QRPaymentModal";
 import { CartContext } from "@/context/CartContext";
 import { AuthContext } from "@/context/AuthContext";
 import { Colors } from "@/constants/theme";
@@ -42,6 +44,8 @@ export default function HomeScreen() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [priceRange, setPriceRange] = useState({ min: 0, max: 1000 });
   const [selectedQuantity, setSelectedQuantity] = useState(1);
+  const [showQRModal, setShowQRModal] = useState(false);
+  const [qrData, setQrData] = useState<any>(null);
   const { selectedCanteen, addToCart } = React.useContext(CartContext);
   const { user } = React.useContext(AuthContext);
   const colorScheme = useColorScheme();
@@ -131,7 +135,7 @@ export default function HomeScreen() {
           onPress: () => proceedWithOrder(snack, "cashier"),
         },
         {
-          text: "📱 GCash",
+          text: "📱 Emoney",
           onPress: () => proceedWithOrder(snack, "gcash"),
         },
       ]
@@ -161,6 +165,15 @@ export default function HomeScreen() {
       const totalPrice = snack.price * selectedQuantity;
       console.log("📦 Creating order for snack:", snack.name, "Quantity:", selectedQuantity, "Canteen:", snack.canteenId, "Payment method:", paymentMethod);
 
+      // Emoney minimum ₱100 (PayMongo requirement)
+      if (paymentMethod === "gcash" && totalPrice < 100) {
+        Alert.alert(
+          "Minimum Amount",
+          "Emoney payments require a minimum of ₱100.00. Please increase quantity or pay at the cashier."
+        );
+        return;
+      }
+
       // Create order with selected quantity
       const order = await createPreOrder(
         user.uid,
@@ -171,18 +184,24 @@ export default function HomeScreen() {
 
       console.log("✅ Order created successfully:", order.id);
 
-      Alert.alert(
-        "Order Confirmed",
-        `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: ${paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 GCash"}\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
-        [
-          {
-            text: "OK",
-            onPress: () => {
-              setModalVisible(false);
-            },
-          },
-        ]
-      );
+      if (paymentMethod === "gcash") {
+        // Emoney payment - show QR
+        const qrPaymentData = await createQRPayment(
+          order.id,
+          totalPrice,
+          `Order ${snack.name} x${selectedQuantity} from ${selectedCanteen}`
+        );
+        setQrData(qrPaymentData);
+        setShowQRModal(true);
+        setModalVisible(false);
+      } else {
+        // Cashier payment
+        Alert.alert(
+          "Order Confirmed",
+          `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: 💰 Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
+          [{ text: "OK", onPress: () => setModalVisible(false) }]
+        );
+      }
     } catch (error) {
       console.error("❌ Error creating order:", error);
       Alert.alert("Error", "Failed to place order");
@@ -495,6 +514,19 @@ export default function HomeScreen() {
 
       {renderSnackModal()}
       {renderFilterModal()}
+      <QRPaymentModal
+        visible={showQRModal}
+        qrData={qrData}
+        onClose={() => {
+          setShowQRModal(false);
+          setQrData(null);
+        }}
+        onPaymentConfirmed={() => {
+          setShowQRModal(false);
+          setQrData(null);
+          Alert.alert("Success", "Payment received! Your order is confirmed.");
+        }}
+      />
     </View>
   );
 }

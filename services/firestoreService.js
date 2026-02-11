@@ -7,6 +7,7 @@ import {
     setDoc,
     updateDoc,
     addDoc,
+    deleteDoc,
     query,
     where,
     orderBy,
@@ -15,6 +16,9 @@ import {
 import { app } from "./authService";
 
 const db = getFirestore(app);
+
+// Export db and firestore functions for use in other files
+export { db, updateDoc, doc };
 
 // Snacks Collection (Nested under Canteens)
 export const getSnacksByCanteen = async (canteenId) => {
@@ -184,6 +188,17 @@ export const updateOrderStatus = async (orderId, status, paymentStatus) => {
     }
 };
 
+export const deleteOrder = async (orderId) => {
+    try {
+        const orderRef = doc(db, "orders", orderId);
+        await deleteDoc(orderRef);
+        console.log("✅ Order deleted successfully:", orderId);
+    } catch (error) {
+        console.error("❌ Error deleting order:", error);
+        throw error;
+    }
+};
+
 // Purchases Collection
 export const createPurchase = async (userId, snackId, quantity, price, totalPrice, canteenId) => {
     try {
@@ -269,6 +284,20 @@ export const subscribeToUserOrders = (userId, callback) => {
         callback(orders);
     }, (error) => {
         console.error("❌ Orders listener error:", error);
+    });
+};
+
+// Real-time listener for a specific order (for payment status updates)
+export const subscribeToOrder = (orderId, callback) => {
+    const orderRef = doc(db, "orders", orderId);
+    return onSnapshot(orderRef, (docSnapshot) => {
+        if (docSnapshot.exists()) {
+            const order = { id: docSnapshot.id, ...docSnapshot.data() };
+            console.log("🔴 Order update:", orderId.slice(0, 8), "Payment Status:", order.paymentStatus);
+            callback(order);
+        }
+    }, (error) => {
+        console.error("❌ Order listener error:", error);
     });
 };
 
@@ -398,5 +427,3 @@ export const clearCartFromFirebase = async (userId, canteenId) => {
         throw error;
     }
 };
-
-export { db };

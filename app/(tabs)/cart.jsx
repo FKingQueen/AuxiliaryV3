@@ -1,8 +1,8 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import {
   View,
   Text,
-  FlatList,
+  SectionList,
   TouchableOpacity,
   StyleSheet,
   Alert,
@@ -11,59 +11,143 @@ import {
 import { CartContext } from "@/context/CartContext";
 import { AuthContext } from "@/context/AuthContext";
 import { createPreOrder } from "@/services/firestoreService";
+import { createQRPayment } from "@/services/paymentService";
+import QRPaymentModal from "@/components/QRPaymentModal";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 
 export default function CartScreen() {
-  const { cartItems, removeFromCart, updateQuantity, clearCart, selectedCanteen } =
+  const { cartItems, removeFromCart, updateQuantity, selectedCanteen, toggleItemSelection, setCartItems } =
     React.useContext(CartContext);
   const { user } = React.useContext(AuthContext);
   const [loading, setLoading] = useState(false);
+  const [showPaymentOptions, setShowPaymentOptions] = useState(false);
+  const [showQRModal, setShowQRModal] = useState(false);
+  const [qrData, setQrData] = useState(null);
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
 
+  // Helper function to get date label
+  const getDateLabel = (dateString) => {
+    const date = new Date(dateString);
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+
+    const isSameDay = (d1, d2) =>
+      d1.getFullYear() === d2.getFullYear() &&
+      d1.getMonth() === d2.getMonth() &&
+      d1.getDate() === d2.getDate();
+
+    if (isSameDay(date, today)) return "Today";
+    if (isSameDay(date, yesterday)) return "Yesterday";
+
+    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+
   // Cart items are already filtered by selectedCanteen (loaded per-canteen from Firebase)
   // But we add safeguard filtering to ensure no cross-canteen items slip through
-  const filteredCartItems = cartItems.filter(item => {
-    if (item.canteenId !== selectedCanteen) {
-      console.warn("⚠️ Removing item with wrong canteen:", { itemName: item.name, itemCanteen: item.canteenId, selectedCanteen });
-      return false;
-    }
-    return true;
-  });
+  const filteredCartItems = useMemo(() => {
+    const filtered = cartItems.filter(item => {
+      if (item.canteenId !== selectedCanteen) {
+        console.warn("⚠️ Removing item with wrong canteen:", { itemName: item.name, itemCanteen: item.canteenId, selectedCanteen });
+        return false;
+      }
+      return true;
+    });
+    // Sort by addedAt date (newest first)
+    return filtered.sort((a, b) => {
+      const dateA = a.addedAt ? new Date(a.addedAt) : new Date(0);
+      const dateB = b.addedAt ? new Date(b.addedAt) : new Date(0);
+      return dateB - dateA; // Newest first
+    });
+  }, [cartItems, selectedCanteen]);
+
+  const selectedItems = useMemo(() =>
+    filteredCartItems.filter(item => item.selected !== false),
+    [filteredCartItems]
+  );
+
+  // Group items by date
+  const groupedCartItems = useMemo(() => {
+    const groups = {};
+    filteredCartItems.forEach(item => {
+      const dateLabel = getDateLabel(item.addedAt || new Date().toISOString());
+      if (!groups[dateLabel]) {
+        groups[dateLabel] = [];
+      }
+      groups[dateLabel].push(item);
+    });
+
+    // Convert to section list format
+    return Object.keys(groups).map(dateLabel => ({
+      title: dateLabel,
+      data: groups[dateLabel]
+    }));
+  }, [filteredCartItems]);
 
   const handleCheckout = async (paymentMethod) => {
-    if (filteredCartItems.length === 0) {
-      Alert.alert("Cart Empty", "Please add items to cart for this canteen");
+    if (selectedItems.length === 0) {
+      Alert.alert("No Items Selected", "Please select at least one item to checkout");
       return;
     }
 
     try {
       setLoading(true);
-      const totalPrice = filteredCartItems.reduce((total, item) => total + item.price * item.quantity, 0);
-      console.log("🛒 Checkout initiated - Canteen:", selectedCanteen, "Items:", filteredCartItems.length, "Total:", totalPrice, "Payment:", paymentMethod);
-      console.log("🛒 Cart item canteens:", filteredCartItems.map(i => ({ name: i.name, canteen: i.canteenId })));
+      const totalPrice = selectedItems.reduce((total, item) => total + item.price * item.quantity, 0);
+      console.log("🛒 Checkout initiated - Canteen:", selectedCanteen, "Items:", selectedItems.length, "Total:", totalPrice, "Payment:", paymentMethod);
+      console.log("🛒 Cart item canteens:", selectedItems.map(i => ({ name: i.name, canteen: i.canteenId })));
 
       // Additional validation: all items must be from selected canteen
-      const allItemsFromSelectedCanteen = filteredCartItems.every(item => item.canteenId === selectedCanteen);
+      const allItemsFromSelectedCanteen = selectedItems.every(item => item.canteenId === selectedCanteen);
       if (!allItemsFromSelectedCanteen) {
         Alert.alert("Error", "Cart contains items from different canteens. Please clear your cart and try again.");
         return;
       }
 
-      await createPreOrder(
+      // Emoney minimum ₱100 (PayMongo requirement)
+      if (paymentMethod === "gcash" && totalPrice < 100) {
+        Alert.alert(
+          "Minimum Amount",
+          "Emoney payments require a minimum of ₱100.00. Please add more items or pay at the cashier."
+        );
+        return;
+      }
+
+      // Create order in Firestore
+      const orderResult = await createPreOrder(
         user.uid,
-        filteredCartItems,
+        selectedItems,
         totalPrice,
         paymentMethod
       );
+      const orderId = orderResult.id;
 
-      console.log("🧹 Clearing cart after successful order");
-      await clearCart();
-      Alert.alert("Success", "Order placed successfully!\n\nYour order is now available in your Pre-Orders section.");
+      // If Emoney, generate QR code
+      if (paymentMethod === "gcash") {
+        const qrPaymentData = await createQRPayment(
+          orderId,
+          totalPrice,
+          `Order ${selectedItems.length} items from ${selectedCanteen}`
+        );
+
+        setQrData(qrPaymentData);
+        setShowQRModal(true);
+        setShowPaymentOptions(false);
+      } else {
+        // Cashier payment - proceed normally
+        console.log("🧹 Removing checked out items from cart");
+        const remainingItems = cartItems.filter(item =>
+          selectedItems.every(selectedItem => selectedItem.id !== item.id)
+        );
+        setCartItems(remainingItems);
+
+        setShowPaymentOptions(false);
+        Alert.alert("Success", "Order placed successfully!\n\nYour order is now available in your Pre-Orders section.");
+      }
     } catch (_error) {
       console.error("❌ Checkout error:", _error);
-      Alert.alert("Error", "Failed to place order");
+      Alert.alert("Error", "Failed to place order: " + _error.message);
     } finally {
       setLoading(false);
     }
@@ -71,6 +155,16 @@ export default function CartScreen() {
 
   const renderCartItem = ({ item }) => (
     <View style={[styles.cartItem, { backgroundColor: colors.backgroundSecondary }]}>
+      <TouchableOpacity
+        style={styles.checkbox}
+        onPress={() => toggleItemSelection(item.id)}
+      >
+        <View style={[styles.checkboxBox, { borderColor: colors.buttonPrimary }]}>
+          {item.selected !== false && (
+            <Text style={[styles.checkboxCheck, { color: colors.buttonPrimary }]}>✓</Text>
+          )}
+        </View>
+      </TouchableOpacity>
       <View style={styles.itemInfo}>
         <Text style={[styles.itemName, { color: colors.text }]}>{item.name}</Text>
         <Text style={[styles.itemPrice, { color: colors.accentGreen }]}>₱{item.price.toFixed(2)}</Text>
@@ -103,40 +197,90 @@ export default function CartScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <FlatList
-        data={filteredCartItems}
+      <SectionList
+        sections={groupedCartItems}
         renderItem={renderCartItem}
+        renderSectionHeader={({ section: { title } }) => (
+          <View style={[styles.dateHeader, { backgroundColor: colors.background }]}>
+            <Text style={[styles.dateHeaderText, { color: colors.textSecondary }]}>{title}</Text>
+          </View>
+        )}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
       />
       <View style={[styles.summaryContainer, { backgroundColor: colors.backgroundSecondary, borderTopColor: colors.divider }]}>
         <View style={styles.totalRow}>
-          <Text style={[styles.totalLabel, { color: colors.text }]}>Total:</Text>
-          <Text style={[styles.totalPrice, { color: colors.accentGreen }]}>₱{filteredCartItems.reduce((total, item) => total + item.price * item.quantity, 0).toFixed(2)}</Text>
+          <Text style={[styles.totalLabel, { color: colors.text }]}>Total ({selectedItems.length} item{selectedItems.length !== 1 ? 's' : ''}):</Text>
+          <Text style={[styles.totalPrice, { color: colors.accentGreen }]}>₱{selectedItems.reduce((total, item) => total + item.price * item.quantity, 0).toFixed(2)}</Text>
         </View>
-        <TouchableOpacity
-          style={[styles.checkoutButton, { backgroundColor: colors.buttonPrimary }]}
-          onPress={() => handleCheckout("gcash")}
-          disabled={loading}
-        >
-          {loading ? (
-            <ActivityIndicator color={colors.buttonText} />
-          ) : (
-            <Text style={[styles.checkoutText, { color: colors.buttonText }]}>📱 GCash</Text>
-          )}
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.payLaterButton, { backgroundColor: colors.textSecondary }]}
-          onPress={() => handleCheckout("cashier")}
-          disabled={loading}
-        >
-          {loading ? (
-            <ActivityIndicator color={colors.buttonText} />
-          ) : (
-            <Text style={[styles.checkoutText, { color: colors.buttonText }]}>💰 Pay at Cashier</Text>
-          )}
-        </TouchableOpacity>
+        {!showPaymentOptions ? (
+          <TouchableOpacity
+            style={[styles.checkoutButton, { backgroundColor: colors.buttonPrimary }]}
+            onPress={() => {
+              if (selectedItems.length === 0) {
+                Alert.alert("No Items Selected", "Please select at least one item to checkout");
+              } else {
+                setShowPaymentOptions(true);
+              }
+            }}
+            disabled={loading || selectedItems.length === 0}
+          >
+            <Text style={[styles.checkoutText, { color: colors.buttonText }]}>Checkout</Text>
+          </TouchableOpacity>
+        ) : (
+          <>
+            <TouchableOpacity
+              style={[styles.checkoutButton, { backgroundColor: colors.buttonPrimary }]}
+              onPress={() => handleCheckout("gcash")}
+              disabled={loading}
+            >
+              {loading ? (
+                <ActivityIndicator color={colors.buttonText} />
+              ) : (
+                <Text style={[styles.checkoutText, { color: colors.buttonText }]}>📱 Emoney</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.payLaterButton, { backgroundColor: colors.textSecondary }]}
+              onPress={() => handleCheckout("cashier")}
+              disabled={loading}
+            >
+              {loading ? (
+                <ActivityIndicator color={colors.buttonText} />
+              ) : (
+                <Text style={[styles.checkoutText, { color: colors.buttonText }]}>💰 Pay at Cashier</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.cancelButton, { borderColor: colors.textSecondary }]}
+              onPress={() => setShowPaymentOptions(false)}
+              disabled={loading}
+            >
+              <Text style={[styles.cancelText, { color: colors.textSecondary }]}>Cancel</Text>
+            </TouchableOpacity>
+          </>
+        )}
       </View>
+
+      {/* QR Payment Modal */}
+      <QRPaymentModal
+        visible={showQRModal}
+        qrData={qrData}
+        onClose={() => {
+          setShowQRModal(false);
+          setQrData(null);
+        }}
+        onPaymentConfirmed={() => {
+          setShowQRModal(false);
+          setQrData(null);
+          // Remove checked out items
+          const remainingItems = cartItems.filter(item =>
+            selectedItems.every(selectedItem => selectedItem.id !== item.id)
+          );
+          setCartItems(remainingItems);
+          Alert.alert("Success", "Payment received! Your order is confirmed.");
+        }}
+      />
     </View>
   );
 }
@@ -156,6 +300,17 @@ const styles = StyleSheet.create({
   listContent: {
     padding: 10,
   },
+  dateHeader: {
+    paddingVertical: 8,
+    paddingHorizontal: 15,
+    marginTop: 5,
+  },
+  dateHeaderText: {
+    fontSize: 14,
+    fontWeight: "600",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+  },
   cartItem: {
     flexDirection: "row",
     marginBottom: 10,
@@ -167,6 +322,21 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 3,
     elevation: 3,
+  },
+  checkbox: {
+    marginRight: 12,
+  },
+  checkboxBox: {
+    width: 24,
+    height: 24,
+    borderWidth: 2,
+    borderRadius: 4,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  checkboxCheck: {
+    fontSize: 16,
+    fontWeight: "bold",
   },
   itemInfo: {
     flex: 1,
@@ -230,6 +400,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   checkoutText: {
+    fontWeight: "bold",
+    fontSize: 16,
+  },
+  cancelButton: {
+    paddingVertical: 12,
+    borderRadius: 5,
+    alignItems: "center",
+    marginTop: 10,
+    borderWidth: 1,
+  },
+  cancelText: {
     fontWeight: "bold",
     fontSize: 16,
   },

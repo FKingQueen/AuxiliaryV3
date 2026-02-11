@@ -14,16 +14,19 @@ import {
   Dimensions,
 } from "react-native";
 import LineChart from "react-native-chart-kit/dist/line-chart/LineChart";
+import QRCode from "react-native-qrcode-svg";
 import { AuthContext } from "@/context/AuthContext";
 import { CartContext } from "@/context/CartContext";
-import { logoutUser } from "@/services/authService";
-import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, getSnackById, createPreOrder, getSnacksByCanteen } from "@/services/firestoreService";
+// logoutUser moved to AuthContext as logout()
+import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, getSnackById, createPreOrder, getSnacksByCanteen, deleteOrder } from "@/services/firestoreService";
+import { createQRPayment } from "@/services/paymentService";
+import QRPaymentModal from "@/components/QRPaymentModal";
 import { useRouter } from "expo-router";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 
 export default function AccountScreen() {
-  const { user } = React.useContext(AuthContext);
+  const { user, logout } = React.useContext(AuthContext);
   const { selectedCanteen, addToCart } = React.useContext(CartContext);
   const router = useRouter();
   const [activeTab, setActiveTab] = useState("preorder");
@@ -37,6 +40,10 @@ export default function AccountScreen() {
   const [selectedSnack, setSelectedSnack] = useState(null);
   const [selectedQuantity, setSelectedQuantity] = useState(1);
   const [snacks, setSnacks] = useState([]);
+  const [qrModalVisible, setQrModalVisible] = useState(false);
+  const [selectedOrderForQR, setSelectedOrderForQR] = useState(null);
+  const [showPaymentQRModal, setShowPaymentQRModal] = useState(false);
+  const [paymentQrData, setPaymentQrData] = useState(null);
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
 
@@ -97,7 +104,7 @@ export default function AccountScreen() {
 
   const handleLogout = async () => {
     try {
-      await logoutUser();
+      await logout();
       // Navigation handled by _layout.tsx auth state listener
     } catch (_error) {
       Alert.alert("Error", "Failed to logout");
@@ -225,7 +232,7 @@ export default function AccountScreen() {
                 style={styles.detailsCloseButton}
                 onPress={() => setDetailsModalVisible(false)}
               >
-                <Text style={{ fontSize: 28, color: colors.text }}>�</Text>
+                <Text style={{ fontSize: 28, color: colors.text }}>×</Text>
               </TouchableOpacity>
 
               {/* Order Header */}
@@ -290,7 +297,7 @@ export default function AccountScreen() {
                   <Text style={[styles.detailsValue, { color: colors.text }]}>
                     {selectedOrder.paymentMethod === "cashier"
                       ? "💰 Pay at Cashier"
-                      : "📱 GCash"}
+                      : "📱 Emoney"}
                   </Text>
                 </View>
               </View>
@@ -374,29 +381,50 @@ export default function AccountScreen() {
               <TouchableOpacity
                 style={[
                   styles.detailsButton,
-                  { backgroundColor: colors.buttonSecondary },
+                  { backgroundColor: colors.buttonPrimary },
                 ]}
                 onPress={() => setDetailsModalVisible(false)}
               >
-                <Text style={[styles.detailsButtonText, { color: colors.text }]}>
+                <Text style={[styles.detailsButtonText, { color: colors.buttonText }]}>
                   Close
                 </Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.detailsButton, { backgroundColor: colors.accentGreen }]}
-                onPress={() => {
-                  Alert.alert(
-                    "Order Copied",
-                    `Order ID copied to clipboard: ${selectedOrder.id}`
-                  );
-                }}
-              >
-                <Text
-                  style={[styles.detailsButtonText, { color: colors.buttonText }]}
+              {selectedOrder.paymentMethod !== "gcash" && (
+                <TouchableOpacity
+                  style={[
+                    styles.detailsButton,
+                    { backgroundColor: "#dc3545" },
+                  ]}
+                  onPress={() => {
+                    Alert.alert(
+                      "Cancel Order",
+                      "Are you sure you want to cancel this order?",
+                      [
+                        { text: "No", style: "cancel" },
+                        {
+                          text: "Yes, Cancel",
+                          style: "destructive",
+                          onPress: async () => {
+                            try {
+                              await deleteOrder(selectedOrder.id);
+                              Alert.alert("Success", "Your order has been cancelled.");
+                              setDetailsModalVisible(false);
+                              setSelectedOrder(null);
+                            } catch (error) {
+                              console.error("❌ Error cancelling order:", error);
+                              Alert.alert("Error", "Failed to cancel order. Please try again.");
+                            }
+                          },
+                        },
+                      ]
+                    );
+                  }}
                 >
-                  📋 Copy Order ID
-                </Text>
-              </TouchableOpacity>
+                  <Text style={[styles.detailsButtonText, { color: "#fff" }]}>
+                    Cancel Order
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
           <TouchableOpacity
@@ -450,7 +478,7 @@ export default function AccountScreen() {
           onPress: () => proceedWithOrder(snack, "cashier"),
         },
         {
-          text: "📱 GCash",
+          text: "📱 Emoney",
           onPress: () => proceedWithOrder(snack, "gcash"),
         },
       ]
@@ -479,6 +507,15 @@ export default function AccountScreen() {
       const totalPrice = snack.price * selectedQuantity;
       console.log("📦 Creating order for snack:", snack.name, "Quantity:", selectedQuantity, "Canteen:", snack.canteenId, "Payment method:", paymentMethod);
 
+      // Emoney minimum ₱100 (PayMongo requirement)
+      if (paymentMethod === "gcash" && totalPrice < 100) {
+        Alert.alert(
+          "Minimum Amount",
+          "Emoney payments require a minimum of ₱100.00. Please increase quantity or pay at the cashier."
+        );
+        return;
+      }
+
       const order = await createPreOrder(
         user.uid,
         [{ ...snack, quantity: selectedQuantity }],
@@ -488,18 +525,24 @@ export default function AccountScreen() {
 
       console.log("✅ Order created successfully:", order.id);
 
-      Alert.alert(
-        "Order Confirmed",
-        `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: ${paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 GCash"}\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
-        [
-          {
-            text: "OK",
-            onPress: () => {
-              setBuyAgainModalVisible(false);
-            },
-          },
-        ]
-      );
+      if (paymentMethod === "gcash") {
+        // Emoney payment - show QR
+        const qrPaymentData = await createQRPayment(
+          order.id,
+          totalPrice,
+          `Order ${snack.name} x${selectedQuantity} from ${selectedCanteen}`
+        );
+        setPaymentQrData(qrPaymentData);
+        setShowPaymentQRModal(true);
+        setBuyAgainModalVisible(false);
+      } else {
+        // Cashier payment
+        Alert.alert(
+          "Order Confirmed",
+          `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: 💰 Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
+          [{ text: "OK", onPress: () => setBuyAgainModalVisible(false) }]
+        );
+      }
     } catch (error) {
       console.error("❌ Error creating order:", error);
       Alert.alert("Error", "Failed to place order");
@@ -616,6 +659,74 @@ export default function AccountScreen() {
     </Modal>
   );
 
+  const renderQRModal = () => (
+    <Modal
+      visible={qrModalVisible}
+      transparent
+      animationType="fade"
+      onRequestClose={() => {
+        setQrModalVisible(false);
+        setTimeout(() => setSelectedOrderForQR(null), 300);
+      }}
+    >
+      <View style={styles.modalOverlay}>
+        <View style={[styles.qrModalContent, { backgroundColor: colors.background }]}>
+          <TouchableOpacity
+            style={styles.qrCloseButton}
+            onPress={() => {
+              setQrModalVisible(false);
+              setTimeout(() => setSelectedOrderForQR(null), 300);
+            }}
+          >
+            <Text style={{ fontSize: 28, color: colors.text }}>×</Text>
+          </TouchableOpacity>
+
+          {selectedOrderForQR && qrModalVisible && (
+            <>
+              <Text style={[styles.qrModalTitle, { color: colors.text }]}>
+                Order QR Code
+              </Text>
+
+              <View style={styles.qrCodeContainer}>
+                <QRCode
+                  value={`MMSU_ORDER:${selectedOrderForQR.id}`}
+                  size={250}
+                  backgroundColor="white"
+                  color="black"
+                />
+              </View>
+
+              <View style={styles.qrOrderDetails}>
+                <Text style={[styles.qrOrderId, { color: colors.text }]}>
+                  Order #{selectedOrderForQR.id.slice(0, 8)}
+                </Text>
+                <Text style={[styles.qrOrderDate, { color: colors.textSecondary }]}>
+                  {new Date(selectedOrderForQR.createdAt).toLocaleDateString()}
+                </Text>
+                <Text style={[styles.qrOrderItems, { color: colors.textSecondary }]}>
+                  {selectedOrderForQR.items?.length || 0} item(s)
+                </Text>
+                <Text style={[styles.qrOrderTotal, { color: colors.accentGreen }]}>
+                  Total: ₱{selectedOrderForQR.items
+                    .filter((item) => item.canteenId === selectedCanteen)
+                    .reduce((sum, item) => sum + item.price * item.quantity, 0)
+                    .toFixed(2)}
+                </Text>
+                <Text style={[styles.qrOrderStatus, { color: "#dc3545" }]}>
+                  Status: {selectedOrderForQR.paymentStatus}
+                </Text>
+              </View>
+
+              <Text style={[styles.qrInstructions, { color: colors.textSecondary }]}>
+                Show this QR code to the cashier to complete your order
+              </Text>
+            </>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+
   const renderPreOrders = () => {
     if (loading) {
       return (
@@ -628,24 +739,37 @@ export default function AccountScreen() {
 
     // Use selectedCanteen from CartContext (synced in real-time when canteen changes in Header)
     const currentCanteen = selectedCanteen || "CAFSD";
-    console.log("?? Filtering pre-orders for canteen:", currentCanteen, "Total orders:", orders.length, "Source: CartContext");
+    console.log("🔍 Filtering pre-orders for canteen:", currentCanteen, "Total orders:", orders.length, "Source: CartContext");
 
-    // Filter orders: only show UNPAID orders from selected canteen
+    // Filter orders: show unpaid orders + paid orders until picked up
     const filteredOrders = orders.filter((order) => {
-      // Exclude paid orders - they go to purchases
-      if (order.paymentStatus === "Paid") {
-        console.log("? Order", order.id.slice(0, 8), "filtered out. Status: PAID");
+      // For cashier payments: hide immediately when paid (no preparation workflow)
+      if (order.paymentMethod === "cashier" && order.paymentStatus === "Paid") {
+        console.log("🔽 Cashier order", order.id.slice(0, 8), "filtered out - already paid");
+        return false;
+      }
+
+      // For other payment methods:
+      // Show orders if:
+      // 1. Not yet paid (To Be Paid, Pending Payment), OR
+      // 2. Paid but not picked up yet (status !== "Picked Up")
+      const isPendingPayment = order.paymentStatus !== "Paid";
+      const isPaidButNotPickedUp = order.paymentStatus === "Paid" &&
+        order.status !== "Picked Up";
+
+      if (!isPendingPayment && !isPaidButNotPickedUp) {
+        console.log("🔽 Order", order.id.slice(0, 8), "filtered out. Status:", order.paymentStatus, "| Order Status:", order.status);
         return false;
       }
 
       // Check if order has items from selected canteen
       const hasMatchingItem = order.items && order.items.some((item) => item.canteenId === currentCanteen);
       if (!hasMatchingItem && order.items) {
-        console.log("? Order", order.id.slice(0, 8), "filtered out. Items canteens:", order.items.map(i => i.canteenId));
+        console.log("🔽 Order", order.id.slice(0, 8), "filtered out. Items canteens:", order.items.map(i => i.canteenId));
       }
       return hasMatchingItem;
     });
-    console.log("? Filtered pre-orders for", currentCanteen, ":", filteredOrders.length);
+    console.log("✅ Filtered pre-orders for", currentCanteen, ":", filteredOrders.length);
 
     if (filteredOrders.length === 0) {
       return (
@@ -661,81 +785,106 @@ export default function AccountScreen() {
         contentContainerStyle={styles.listContent}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { }} />}
       >
-        {filteredOrders.map((order) => (
-          <View key={order.id} style={[styles.orderCard, { backgroundColor: colors.backgroundSecondary }]}>
-            <View style={styles.orderHeader}>
-              <Text style={[styles.orderId, { color: colors.text }]}>Order #{order.id.slice(0, 8)}</Text>
-              <Text
-                style={[
-                  styles.paymentStatus,
-                  {
-                    color: order.paymentStatus === "Paid" ? colors.accentGreen : "#dc3545",
-                  },
-                ]}
-              >
-                {order.paymentStatus}
-              </Text>
-            </View>
-            <Text style={[styles.orderDate, { color: colors.textSecondary }]}>
-              {new Date(order.createdAt).toLocaleDateString()}
-            </Text>
+        {filteredOrders.map((order) => {
+          // Determine display status
+          let displayStatus = order.paymentStatus || "To Be Paid";
+          let statusColor = "#dc3545"; // Default red for unpaid
 
-            {/* Display ordered items/snacks - only from selected canteen */}
-            <View style={styles.itemsContainer}>
-              <Text style={[styles.itemsLabel, { color: colors.text }]}>Items:</Text>
-              {order.items && order.items.length > 0 ? (
-                order.items
-                  .filter((item) => item.canteenId === selectedCanteen)
-                  .map((item, index) => (
-                    <View key={index} style={styles.itemRow}>
-                      <Text style={[styles.itemName, { color: colors.text }]}>
-                        {item.name} x{item.quantity} @ ₱{item.price.toFixed(2)} each
-                      </Text>
-                      <Text style={[styles.itemPrice, { color: colors.accentGreen }]}>
-                        ₱{(item.price * item.quantity).toFixed(2)}
-                      </Text>
-                    </View>
-                  ))
-              ) : (
-                <Text style={[styles.noItems, { color: colors.textSecondary }]}>No items</Text>
-              )}
-            </View>
+          if (order.paymentStatus === "Paid") {
+            statusColor = colors.accentGreen;
+            // Different status display for cashier vs emoney payments
+            if (order.paymentMethod === "cashier") {
+              // Cashier payments skip preparation workflow
+              displayStatus = order.status === "Picked Up" ? "Paid" : "Paid | Preparing";
+            } else {
+              // Emoney payments show full preparation workflow
+              if (order.status === "Ready") {
+                displayStatus = "Paid | Ready for Pickup";
+              } else if (order.status === "Picked Up") {
+                displayStatus = "Paid | Picked Up";
+              } else {
+                displayStatus = "Paid | Preparing";
+              }
+            }
+          } else if (order.paymentStatus === "Pending Payment") {
+            statusColor = "#f59e0b"; // Amber for pending
+          }
 
-            {/* Calculate total for only items from selected canteen */}
-            {(() => {
-              const canteenItemsTotal = order.items
-                .filter((item) => item.canteenId === selectedCanteen)
-                .reduce((sum, item) => sum + item.price * item.quantity, 0);
-              return (
-                <Text style={[styles.orderTotal, { color: colors.accentGreen }]}>
-                  Total: ₱{canteenItemsTotal.toFixed(2)}
+          return (
+            <View key={order.id} style={[styles.orderCard, { backgroundColor: colors.backgroundSecondary }]}>
+              <View style={styles.orderHeader}>
+                <Text style={[styles.orderId, { color: colors.text }]}>Order #{order.id.slice(0, 8)}</Text>
+                <Text
+                  style={[
+                    styles.paymentStatus,
+                    { color: statusColor },
+                  ]}
+                >
+                  {displayStatus}
                 </Text>
-              );
-            })()}
-            <Text style={[styles.paymentMethod, { color: colors.textSecondary }]}>
-              Payment: {order.paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 GCash"}
-            </Text>
-            <View style={styles.buttonRow}>
-              <TouchableOpacity
-                style={[styles.qrcodeButton, { backgroundColor: "#d0e8d0", flex: 1 }]}
-                onPress={() => {
-                  // QRcode functionality will be added here
-                }}
-              >
-                <Text style={[styles.qrcodeButtonText, { color: colors.text }]}>QRcode</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.viewButton, { backgroundColor: colors.buttonPrimary, flex: 1 }]}
-                onPress={() => {
-                  setSelectedOrder(order);
-                  setDetailsModalVisible(true);
-                }}
-              >
-                <Text style={[styles.viewButtonText, { color: colors.buttonText }]}>View Details</Text>
-              </TouchableOpacity>
+              </View>
+              <Text style={[styles.orderDate, { color: colors.textSecondary }]}>
+                {new Date(order.createdAt).toLocaleDateString()}
+              </Text>
+
+              {/* Display ordered items/snacks - only from selected canteen */}
+              <View style={styles.itemsContainer}>
+                <Text style={[styles.itemsLabel, { color: colors.text }]}>Items:</Text>
+                {order.items && order.items.length > 0 ? (
+                  order.items
+                    .filter((item) => item.canteenId === selectedCanteen)
+                    .map((item, index) => (
+                      <View key={index} style={styles.itemRow}>
+                        <Text style={[styles.itemName, { color: colors.text }]}>
+                          {item.name} x{item.quantity} @ ₱{item.price.toFixed(2)} each
+                        </Text>
+                        <Text style={[styles.itemPrice, { color: colors.accentGreen }]}>
+                          ₱{(item.price * item.quantity).toFixed(2)}
+                        </Text>
+                      </View>
+                    ))
+                ) : (
+                  <Text style={[styles.noItems, { color: colors.textSecondary }]}>No items</Text>
+                )}
+              </View>
+
+              {/* Calculate total for only items from selected canteen */}
+              {(() => {
+                const canteenItemsTotal = order.items
+                  .filter((item) => item.canteenId === selectedCanteen)
+                  .reduce((sum, item) => sum + item.price * item.quantity, 0);
+                return (
+                  <Text style={[styles.orderTotal, { color: colors.accentGreen }]}>
+                    Total: ₱{canteenItemsTotal.toFixed(2)}
+                  </Text>
+                );
+              })()}
+              <Text style={[styles.paymentMethod, { color: colors.textSecondary }]}>
+                Payment: {order.paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 Emoney"}
+              </Text>
+              <View style={styles.buttonRow}>
+                <TouchableOpacity
+                  style={[styles.qrcodeButton, { backgroundColor: "#d0e8d0", flex: 1 }]}
+                  onPress={() => {
+                    setSelectedOrderForQR(order);
+                    setQrModalVisible(true);
+                  }}
+                >
+                  <Text style={[styles.qrcodeButtonText, { color: colors.text }]}>QRcode</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.viewButton, { backgroundColor: colors.buttonPrimary, flex: 1 }]}
+                  onPress={() => {
+                    setSelectedOrder(order);
+                    setDetailsModalVisible(true);
+                  }}
+                >
+                  <Text style={[styles.viewButtonText, { color: colors.buttonText }]}>View Details</Text>
+                </TouchableOpacity>
+              </View>
             </View>
-          </View>
-        ))}
+          );
+        })}
       </ScrollView>
     );
   };
@@ -999,7 +1148,23 @@ export default function AccountScreen() {
         {renderOrderDetailsModal()}
         {/* Buy Again Modal */}
         {renderBuyAgainModal()}
+        {/* QR Code Modal */}
+        {renderQRModal()}
       </View>
+      {/* QR Payment Modal (for Emoney payments) */}
+      <QRPaymentModal
+        visible={showPaymentQRModal}
+        qrData={paymentQrData}
+        onClose={() => {
+          setShowPaymentQRModal(false);
+          setPaymentQrData(null);
+        }}
+        onPaymentConfirmed={() => {
+          setShowPaymentQRModal(false);
+          setPaymentQrData(null);
+          Alert.alert("Success", "Payment received! Your order is confirmed.");
+        }}
+      />
     </View>
   );
 }
@@ -1142,6 +1307,81 @@ const styles = StyleSheet.create({
   },
   qrcodeButtonText: {
     fontWeight: "bold",
+  },
+  qrModalContent: {
+    width: "90%",
+    borderRadius: 20,
+    padding: 24,
+    alignItems: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 10,
+  },
+  qrCloseButton: {
+    alignSelf: "flex-end",
+    width: 36,
+    height: 36,
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  qrModalTitle: {
+    fontSize: 22,
+    fontWeight: "bold",
+    marginBottom: 24,
+    textAlign: "center",
+  },
+  qrCodeContainer: {
+    padding: 20,
+    backgroundColor: "white",
+    borderRadius: 16,
+    marginBottom: 24,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  qrOrderDetails: {
+    width: "100%",
+    alignItems: "center",
+    marginBottom: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: "#E8E8E8",
+  },
+  qrOrderId: {
+    fontSize: 18,
+    fontWeight: "700",
+    marginBottom: 4,
+  },
+  qrOrderDate: {
+    fontSize: 13,
+    marginBottom: 4,
+  },
+  qrOrderItems: {
+    fontSize: 13,
+    marginBottom: 4,
+  },
+  qrOrderTotal: {
+    fontSize: 18,
+    fontWeight: "bold",
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  qrOrderStatus: {
+    fontSize: 14,
+    fontWeight: "600",
+    marginTop: 4,
+  },
+  qrInstructions: {
+    fontSize: 12,
+    textAlign: "center",
+    fontStyle: "italic",
+    paddingHorizontal: 16,
   },
   purchaseCard: {
     marginBottom: 10,

@@ -73,27 +73,15 @@ export const AuthProvider = ({ children }) => {
                 setUser(userData);
                 console.log("✅ User is logged in - session restored with canteen:", userData.defaultCanteen);
             } else {
-                // Firebase returned null - check if we have a cached user in AsyncStorage
+                // Firebase returned null - check if we have a cached session
                 const cachedUser = await AsyncStorage.getItem("@auth_user");
                 if (cachedUser) {
-                    // We have a cached user - BUT fetch fresh profile to get updated defaultCanteen
+                    // Cache exists → Firebase still initializing, keep user logged in
                     const userData = JSON.parse(cachedUser);
-                    try {
-                        console.log("🔄 Fetching fresh profile for cached user:", userData.uid);
-                        const profile = await getUserProfile(userData.uid);
-                        if (profile && profile.defaultCanteen) {
-                            userData.defaultCanteen = profile.defaultCanteen;
-                            console.log("✅ Updated cached user with fresh canteen from Firestore:", profile.defaultCanteen);
-                        } else {
-                            console.log("⚠️ Profile missing or no defaultCanteen, keeping cached value:", userData.defaultCanteen);
-                        }
-                    } catch (error) {
-                        console.error("❌ Error fetching profile for cached user, keeping cache:", error);
-                    }
+                    console.log("💾 Firebase returned null but cache exists, keeping session:", userData.email);
                     setUser(userData);
-                    console.log("💾 Using cached user from AsyncStorage with canteen:", userData.defaultCanteen);
                 } else {
-                    // No cached user and Firebase has no user - truly logged out
+                    // No cache → user truly logged out
                     console.log("❌ No user session found");
                     setUser(null);
                 }
@@ -118,8 +106,21 @@ export const AuthProvider = ({ children }) => {
         });
     };
 
+    // Explicit logout: clears cache first, then signs out, then nulls user
+    const logout = async () => {
+        try {
+            await AsyncStorage.removeItem("@auth_user");
+            await signOut(auth);
+            setUser(null);
+            console.log("🗑️ User logged out and state cleared");
+        } catch (error) {
+            console.error("Logout error:", error);
+            throw error;
+        }
+    };
+
     return (
-        <AuthContext.Provider value={{ user, loading, updateUser }}>
+        <AuthContext.Provider value={{ user, loading, updateUser, logout }}>
             {children}
         </AuthContext.Provider>
     );

@@ -65,7 +65,13 @@ export const CartProvider = ({ children }) => {
                     console.log("📦 Loading cart from Firebase for canteen:", selectedCanteen);
                     const savedCart = await loadCartFromFirebase(user.uid, selectedCanteen);
                     console.log("📦 Loaded", savedCart.length, "items from", selectedCanteen, "items canteenIds:", savedCart.map(i => i.canteenId));
-                    setCartItems(savedCart);
+                    // Normalize items to ensure they have selected and addedAt properties
+                    const normalizedCart = savedCart.map(item => ({
+                        ...item,
+                        selected: item.selected !== undefined ? item.selected : false,
+                        addedAt: item.addedAt || new Date().toISOString()
+                    }));
+                    setCartItems(normalizedCart);
                     setHasLoadedFromFirebase(true); // Mark load as complete AFTER data is loaded
                 } catch (error) {
                     console.error("Failed to load cart from Firebase:", error);
@@ -118,7 +124,7 @@ export const CartProvider = ({ children }) => {
                 )
             );
         } else {
-            setCartItems([...cartItems, { ...item, quantity: 1 }]);
+            setCartItems([...cartItems, { ...item, quantity: 1, addedAt: new Date().toISOString(), selected: false }]);
         }
     };
 
@@ -154,6 +160,14 @@ export const CartProvider = ({ children }) => {
         return cartItems.reduce((total, item) => total + item.price * item.quantity, 0);
     };
 
+    const toggleItemSelection = (itemId) => {
+        setCartItems(
+            cartItems.map((item) =>
+                item.id === itemId ? { ...item, selected: item.selected !== false ? false : true } : item
+            )
+        );
+    };
+
     return (
         <CartContext.Provider
             value={{
@@ -165,6 +179,8 @@ export const CartProvider = ({ children }) => {
                 updateQuantity,
                 clearCart,
                 getTotalPrice,
+                toggleItemSelection,
+                setCartItems,
             }}
         >
             {children}
