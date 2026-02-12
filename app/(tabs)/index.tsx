@@ -15,6 +15,8 @@ import {
 import { getSnacksByCanteen, createPreOrder } from "@/services/firestoreService";
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
+import AlertModal from "@/components/AlertModal";
+import ConfirmationModal, { ConfirmationOption } from "@/components/ConfirmationModal";
 import { CartContext } from "@/context/CartContext";
 import { AuthContext } from "@/context/AuthContext";
 import { Colors } from "@/constants/theme";
@@ -46,6 +48,8 @@ export default function HomeScreen() {
   const [selectedQuantity, setSelectedQuantity] = useState(1);
   const [showQRModal, setShowQRModal] = useState(false);
   const [qrData, setQrData] = useState<any>(null);
+  const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" as "success" | "error" | "info" | "warning" });
+  const [confirmationModal, setConfirmationModal] = useState({ visible: false, title: "", message: "", options: [] as ConfirmationOption[] });
   const { selectedCanteen, addToCart } = React.useContext(CartContext);
   const { user } = React.useContext(AuthContext);
   const colorScheme = useColorScheme();
@@ -116,49 +120,85 @@ export default function HomeScreen() {
 
   const handleAddToCart = (snack: Snack) => {
     addToCart(snack);
-    Alert.alert("Success", `${snack.name} added to cart`);
+    setAlertModal({
+      visible: true,
+      title: "Success",
+      message: `${snack.name} added to cart`,
+      type: "success",
+    });
     setModalVisible(false);
   };
 
   const handleOrderNow = (snack: Snack) => {
-    Alert.alert(
-      "Payment Method",
-      "How would you like to pay for your order?",
-      [
-        {
-          text: "Cancel",
-          onPress: () => console.log("Order cancelled"),
-          style: "cancel",
-        },
-        {
-          text: "💰 Pay at Cashier",
-          onPress: () => proceedWithOrder(snack, "cashier"),
-        },
-        {
-          text: "📱 Emoney",
-          onPress: () => proceedWithOrder(snack, "gcash"),
-        },
-      ]
-    );
+    // Close the snack modal first (iOS doesn't support stacked modals)
+    setModalVisible(false);
+    setTimeout(() => {
+      setConfirmationModal({
+        visible: true,
+        title: "Payment Method",
+        message: "How would you like to pay for your order?",
+        options: [
+          {
+            text: "💰 Pay at Cashier",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              proceedWithOrder(snack, "cashier");
+            },
+          },
+          {
+            text: "📱 Emoney",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              proceedWithOrder(snack, "gcash");
+            },
+          },
+          {
+            text: "Cancel",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              setTimeout(() => {
+                setModalVisible(true);
+              }, 400);
+            },
+            style: "secondary",
+          },
+        ],
+      });
+    }, 400);
   };
 
   const proceedWithOrder = async (snack: Snack, paymentMethod: string) => {
     try {
       if (!user || !user.uid) {
-        Alert.alert("Error", "User not authenticated");
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "User not authenticated",
+          type: "error",
+        });
         return;
       }
 
       // Verify snack has correct canteenId
       if (!snack.canteenId) {
         console.warn("⚠️ Snack missing canteenId:", snack.name);
-        Alert.alert("Error", "Snack data is incomplete. Please try again.");
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "Snack data is incomplete. Please try again.",
+          type: "error",
+        });
         return;
       }
 
       if (snack.canteenId !== selectedCanteen) {
         console.error("❌ Snack canteen mismatch:", { snackCanteen: snack.canteenId, selectedCanteen });
-        Alert.alert("Error", "Snack is from a different canteen. Please select the correct canteen.");
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "Snack is from a different canteen. Please select the correct canteen.",
+          type: "error",
+        });
         return;
       }
 
@@ -167,10 +207,12 @@ export default function HomeScreen() {
 
       // Emoney minimum ₱100 (PayMongo requirement)
       if (paymentMethod === "gcash" && totalPrice < 100) {
-        Alert.alert(
-          "Minimum Amount",
-          "Emoney payments require a minimum of ₱100.00. Please increase quantity or pay at the cashier."
-        );
+        setAlertModal({
+          visible: true,
+          title: "Minimum Amount",
+          message: "Emoney payments require a minimum of ₱100.00. Please increase quantity or pay at the cashier.",
+          type: "warning",
+        });
         return;
       }
 
@@ -196,15 +238,22 @@ export default function HomeScreen() {
         setModalVisible(false);
       } else {
         // Cashier payment
-        Alert.alert(
-          "Order Confirmed",
-          `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: 💰 Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
-          [{ text: "OK", onPress: () => setModalVisible(false) }]
-        );
+        setAlertModal({
+          visible: true,
+          title: "Order Confirmed",
+          message: `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: 💰 Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
+          type: "success",
+        });
+        setModalVisible(false);
       }
     } catch (error) {
       console.error("❌ Error creating order:", error);
-      Alert.alert("Error", "Failed to place order");
+      setAlertModal({
+        visible: true,
+        title: "Error",
+        message: "Failed to place order",
+        type: "error",
+      });
     }
   };
 
@@ -291,14 +340,14 @@ export default function HomeScreen() {
                 <Text style={[styles.quantityLabel, { color: colors.text }]}>Quantity:</Text>
                 <View style={styles.quantitySelector}>
                   <TouchableOpacity
-                    style={[styles.quantityButton, { backgroundColor: colors.buttonSecondary }]}
+                    style={[styles.quantityButton, { backgroundColor: colors.borderAccent }]}
                     onPress={() => setSelectedQuantity(Math.max(1, selectedQuantity - 1))}
                   >
                     <Text style={[styles.quantityButtonText, { color: colors.text }]}>−</Text>
                   </TouchableOpacity>
                   <Text style={[styles.quantityValue, { color: colors.text }]}>{selectedQuantity}</Text>
                   <TouchableOpacity
-                    style={[styles.quantityButton, { backgroundColor: colors.buttonSecondary }]}
+                    style={[styles.quantityButton, { backgroundColor: colors.borderAccent }]}
                     onPress={() => setSelectedQuantity(selectedQuantity + 1)}
                   >
                     <Text style={[styles.quantityButtonText, { color: colors.text }]}>+</Text>
@@ -461,7 +510,7 @@ export default function HomeScreen() {
           onChangeText={setSearchText}
         />
         <TouchableOpacity
-          style={[styles.filterButton, { backgroundColor: colors.buttonPrimary }]}
+          style={[styles.searchFilterButton, { backgroundColor: colors.buttonPrimary }]}
           onPress={() => setFilterModalVisible(true)}
         >
           <Text style={[styles.filterButtonLabel, { color: colors.buttonText }]}>⚙️</Text>
@@ -524,8 +573,30 @@ export default function HomeScreen() {
         onPaymentConfirmed={() => {
           setShowQRModal(false);
           setQrData(null);
-          Alert.alert("Success", "Payment received! Your order is confirmed.");
+          setAlertModal({
+            visible: true,
+            title: "Success",
+            message: "Payment received! Your order is confirmed.",
+            type: "success",
+          });
         }}
+      />
+
+      <AlertModal
+        visible={alertModal.visible}
+        title={alertModal.title}
+        message={alertModal.message}
+        type={alertModal.type as "success" | "error" | "info" | "warning"}
+        onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+        colors={colors}
+      />
+
+      <ConfirmationModal
+        visible={confirmationModal.visible}
+        title={confirmationModal.title}
+        message={confirmationModal.message}
+        options={confirmationModal.options}
+        colors={colors}
       />
     </View>
   );
@@ -547,12 +618,18 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   searchBar: {
-    flex: 1,
+    flex: 4,
     borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
     fontSize: 14,
+  },
+  searchFilterButton: {
+    flex: 1,
+    borderRadius: 8,
+    justifyContent: "center",
+    alignItems: "center",
   },
   filterButtonIcon: {
     paddingHorizontal: 12,

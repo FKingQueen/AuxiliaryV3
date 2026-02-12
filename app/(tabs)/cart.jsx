@@ -5,7 +5,6 @@ import {
   SectionList,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   ActivityIndicator,
 } from "react-native";
 import { CartContext } from "@/context/CartContext";
@@ -13,6 +12,7 @@ import { AuthContext } from "@/context/AuthContext";
 import { createPreOrder } from "@/services/firestoreService";
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
+import AlertModal from "@/components/AlertModal";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 
@@ -24,6 +24,7 @@ export default function CartScreen() {
   const [showPaymentOptions, setShowPaymentOptions] = useState(false);
   const [showQRModal, setShowQRModal] = useState(false);
   const [qrData, setQrData] = useState(null);
+  const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" });
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
 
@@ -88,7 +89,7 @@ export default function CartScreen() {
 
   const handleCheckout = async (paymentMethod) => {
     if (selectedItems.length === 0) {
-      Alert.alert("No Items Selected", "Please select at least one item to checkout");
+      setAlertModal({ visible: true, title: "No Items Selected", message: "Please select at least one item to checkout", type: "warning" });
       return;
     }
 
@@ -101,16 +102,13 @@ export default function CartScreen() {
       // Additional validation: all items must be from selected canteen
       const allItemsFromSelectedCanteen = selectedItems.every(item => item.canteenId === selectedCanteen);
       if (!allItemsFromSelectedCanteen) {
-        Alert.alert("Error", "Cart contains items from different canteens. Please clear your cart and try again.");
+        setAlertModal({ visible: true, title: "Error", message: "Cart contains items from different canteens. Please clear your cart and try again.", type: "error" });
         return;
       }
 
       // Emoney minimum ₱100 (PayMongo requirement)
       if (paymentMethod === "gcash" && totalPrice < 100) {
-        Alert.alert(
-          "Minimum Amount",
-          "Emoney payments require a minimum of ₱100.00. Please add more items or pay at the cashier."
-        );
+        setAlertModal({ visible: true, title: "Minimum Amount", message: "Emoney payments require a minimum of ₱100.00. Please add more items or pay at the cashier.", type: "warning" });
         return;
       }
 
@@ -141,13 +139,16 @@ export default function CartScreen() {
           selectedItems.every(selectedItem => selectedItem.id !== item.id)
         );
         setCartItems(remainingItems);
-
         setShowPaymentOptions(false);
-        Alert.alert("Success", "Order placed successfully!\n\nYour order is now available in your Pre-Orders section.");
+
+        // Delay to ensure state updates and UI is ready before showing modal
+        setTimeout(() => {
+          setAlertModal({ visible: true, title: "Success", message: "Order placed successfully!\n\nYour order is now available in your Pre-Orders section.", type: "success" });
+        }, 300);
       }
     } catch (_error) {
       console.error("❌ Checkout error:", _error);
-      Alert.alert("Error", "Failed to place order: " + _error.message);
+      setAlertModal({ visible: true, title: "Error", message: "Failed to place order: " + _error.message, type: "error" });
     } finally {
       setLoading(false);
     }
@@ -191,6 +192,14 @@ export default function CartScreen() {
     return (
       <View style={[styles.emptyContainer, { backgroundColor: colors.background }]}>
         <Text style={[styles.emptyText, { color: colors.textSecondary }]}>Your cart is empty for this canteen</Text>
+        <AlertModal
+          visible={alertModal.visible}
+          title={alertModal.title}
+          message={alertModal.message}
+          type={alertModal.type}
+          onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+          colors={colors}
+        />
       </View>
     );
   }
@@ -218,7 +227,7 @@ export default function CartScreen() {
             style={[styles.checkoutButton, { backgroundColor: colors.buttonPrimary }]}
             onPress={() => {
               if (selectedItems.length === 0) {
-                Alert.alert("No Items Selected", "Please select at least one item to checkout");
+                setAlertModal({ visible: true, title: "No Items Selected", message: "Please select at least one item to checkout", type: "warning" });
               } else {
                 setShowPaymentOptions(true);
               }
@@ -278,8 +287,16 @@ export default function CartScreen() {
             selectedItems.every(selectedItem => selectedItem.id !== item.id)
           );
           setCartItems(remainingItems);
-          Alert.alert("Success", "Payment received! Your order is confirmed.");
+          setAlertModal({ visible: true, title: "Success", message: "Payment received! Your order is confirmed.", type: "success" });
         }}
+      />
+      <AlertModal
+        visible={alertModal.visible}
+        title={alertModal.title}
+        message={alertModal.message}
+        type={alertModal.type}
+        onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+        colors={colors}
       />
     </View>
   );

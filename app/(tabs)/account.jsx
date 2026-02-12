@@ -5,7 +5,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   ScrollView,
   RefreshControl,
   Modal,
@@ -21,14 +20,14 @@ import { CartContext } from "@/context/CartContext";
 import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, getSnackById, createPreOrder, getSnacksByCanteen, deleteOrder } from "@/services/firestoreService";
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
-import { useRouter } from "expo-router";
+import AlertModal from "@/components/AlertModal";
+import ConfirmationModal from "@/components/ConfirmationModal";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 
 export default function AccountScreen() {
   const { user, logout } = React.useContext(AuthContext);
   const { selectedCanteen, addToCart } = React.useContext(CartContext);
-  const router = useRouter();
   const [activeTab, setActiveTab] = useState("preorder");
   const [orders, setOrders] = useState([]);
   const [purchases, setPurchases] = useState([]);
@@ -44,6 +43,9 @@ export default function AccountScreen() {
   const [selectedOrderForQR, setSelectedOrderForQR] = useState(null);
   const [showPaymentQRModal, setShowPaymentQRModal] = useState(false);
   const [paymentQrData, setPaymentQrData] = useState(null);
+  const [confirmationModal, setConfirmationModal] = useState({ visible: false, title: "", message: "", options: [] });
+  const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" });
+  const [cancelOrderConfirmModal, setCancelOrderConfirmModal] = useState({ visible: false, title: "", message: "", options: [] });
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
 
@@ -107,8 +109,51 @@ export default function AccountScreen() {
       await logout();
       // Navigation handled by _layout.tsx auth state listener
     } catch (_error) {
-      Alert.alert("Error", "Failed to logout");
+      setAlertModal({
+        visible: true,
+        title: "Error",
+        message: "Failed to logout",
+        type: "error"
+      });
     }
+  };
+
+  // Helper: Calculate daily budget from last 7 purchase days (only days with purchases)
+  const calculateDailyBudgetFromPurchaseDays = (purchases, selectedCanteen) => {
+    // Filter purchases for the selected canteen
+    const canteenPurchases = purchases.filter(p => p.canteenId === selectedCanteen);
+
+    if (canteenPurchases.length === 0) {
+      return 0;
+    }
+
+    // Group purchases by date (using toLocaleDateString to group by day)
+    const purchasesByDate = {};
+    canteenPurchases.forEach(purchase => {
+      const date = new Date(purchase.purchasedAt).toLocaleDateString();
+      if (!purchasesByDate[date]) {
+        purchasesByDate[date] = [];
+      }
+      purchasesByDate[date].push(purchase);
+    });
+
+    // Get unique purchase dates sorted in descending order (most recent first)
+    const purchaseDates = Object.keys(purchasesByDate).sort((a, b) => {
+      return new Date(b) - new Date(a);
+    });
+
+    // Take the last 7 purchase days
+    const last7PurchaseDates = purchaseDates.slice(0, 7);
+
+    // Calculate total expense for each day and compute average
+    const dayExpenses = last7PurchaseDates.map(date => {
+      return purchasesByDate[date].reduce((sum, purchase) => sum + purchase.totalPrice, 0);
+    });
+
+    const totalExpense = dayExpenses.reduce((sum, expense) => sum + expense, 0);
+    const averageDailyExpense = totalExpense / last7PurchaseDates.length;
+
+    return averageDailyExpense;
   };
 
   // Helper: Aggregate expenses by month (last 6 months, all canteens)
@@ -144,16 +189,20 @@ export default function AccountScreen() {
 
   // Helper: Get recommended snacks based on budget and purchase frequency
   const getRecommendedSnacks = (purchases, snacks, selectedCanteen) => {
-    // Calculate daily budget from 6-month average
-    const last6MonthsData = aggregateExpensesByMonth(purchases);
-    const totalExpense = last6MonthsData.reduce((sum, m) => sum + m.total, 0);
-    const avgMonthlyExpense = totalExpense / 6;
-    const dailyBudget = avgMonthlyExpense / 30;
+    // Calculate daily budget from last 7 purchase days
+    const dailyBudget = calculateDailyBudgetFromPurchaseDays(purchases, selectedCanteen);
 
     // Get available snacks from selected canteen
     const canteenSnacks = snacks.filter(snack =>
       snack.available && snack.canteenId === selectedCanteen
     );
+
+    if (canteenSnacks.length === 0) {
+      return {
+        snacks: [],
+        dailyBudget
+      };
+    }
 
     // Count purchase frequency per snack
     const frequencyMap = {};
@@ -163,38 +212,42 @@ export default function AccountScreen() {
         frequencyMap[p.snackId] = (frequencyMap[p.snackId] || 0) + 1;
       });
 
-    let resultSnacks;
+    // Add metadata to snacks for scoring
+    const snacksWithMetadata = canteenSnacks.map(snack => {
+      const frequency = frequencyMap[snack.id] || 0;
+      const priceDifference = dailyBudget > 0 ? Math.abs(snack.price - dailyBudget) : snack.price;
+      const isWithinBudget = dailyBudget > 0 && snack.price <= dailyBudget;
 
-    if (dailyBudget > 0) {
-      // Budget-based: filter by affordability, score by frequency + value
-      const affordableSnacks = canteenSnacks.filter(snack => snack.price <= dailyBudget);
-
-      if (affordableSnacks.length > 0) {
-        resultSnacks = affordableSnacks.map(snack => ({
-          ...snack,
-          frequency: frequencyMap[snack.id] || 0,
-          score: (frequencyMap[snack.id] || 0) * 2 + ((dailyBudget - snack.price) / dailyBudget)
-        }));
-      } else {
-        // Budget too low for any snack — show cheapest items
-        resultSnacks = canteenSnacks.map(snack => ({
-          ...snack,
-          frequency: frequencyMap[snack.id] || 0,
-          score: 1 / (snack.price || 1)
-        }));
-      }
-    } else {
-      // No purchase history — show cheapest available snacks
-      resultSnacks = canteenSnacks.map(snack => ({
+      return {
         ...snack,
-        frequency: frequencyMap[snack.id] || 0,
-        score: 1 / (snack.price || 1)
-      }));
-    }
+        frequency,
+        priceDifference,
+        isWithinBudget
+      };
+    });
 
-    // Sort by score descending and return top 5
+    // Sort by:
+    // 1. Purchase frequency (descending - most frequent first)
+    // 2. Snacks within budget come before snacks over budget
+    // 3. Proximity to daily budget (ascending - closest first)
+    const resultSnacks = snacksWithMetadata.sort((a, b) => {
+      // Primary: Higher frequency first
+      if (a.frequency !== b.frequency) {
+        return b.frequency - a.frequency;
+      }
+
+      // Secondary: Within budget snacks prioritized over over-budget snacks
+      if (a.isWithinBudget !== b.isWithinBudget) {
+        return a.isWithinBudget ? -1 : 1;
+      }
+
+      // Tertiary: Closer to budget first
+      return a.priceDifference - b.priceDifference;
+    });
+
+    // Return top 5 recommended snacks
     return {
-      snacks: resultSnacks.sort((a, b) => b.score - a.score).slice(0, 5),
+      snacks: resultSnacks.slice(0, 5),
       dailyBudget
     };
   };
@@ -381,7 +434,7 @@ export default function AccountScreen() {
               <TouchableOpacity
                 style={[
                   styles.detailsButton,
-                  { backgroundColor: colors.buttonPrimary },
+                  { backgroundColor: colors.textSecondary },
                 ]}
                 onPress={() => setDetailsModalVisible(false)}
               >
@@ -393,34 +446,59 @@ export default function AccountScreen() {
                 <TouchableOpacity
                   style={[
                     styles.detailsButton,
-                    { backgroundColor: "#dc3545" },
+                    { backgroundColor: colors.borderAccent },
                   ]}
                   onPress={() => {
-                    Alert.alert(
-                      "Cancel Order",
-                      "Are you sure you want to cancel this order?",
-                      [
-                        { text: "No", style: "cancel" },
-                        {
-                          text: "Yes, Cancel",
-                          style: "destructive",
-                          onPress: async () => {
-                            try {
-                              await deleteOrder(selectedOrder.id);
-                              Alert.alert("Success", "Your order has been cancelled.");
-                              setDetailsModalVisible(false);
-                              setSelectedOrder(null);
-                            } catch (error) {
-                              console.error("❌ Error cancelling order:", error);
-                              Alert.alert("Error", "Failed to cancel order. Please try again.");
-                            }
+                    // Close details modal first (iOS doesn't support stacked modals)
+                    setDetailsModalVisible(false);
+                    setTimeout(() => {
+                      setCancelOrderConfirmModal({
+                        visible: true,
+                        title: "Cancel Order",
+                        message: "Are you sure you want to cancel this order?",
+                        options: [
+                          {
+                            text: "No",
+                            onPress: () => {
+                              setCancelOrderConfirmModal(prev => ({ ...prev, visible: false }));
+                              setTimeout(() => {
+                                setDetailsModalVisible(true);
+                              }, 400);
+                            },
                           },
-                        },
-                      ]
-                    );
+                          {
+                            text: "Yes, Cancel",
+                            onPress: async () => {
+                              setCancelOrderConfirmModal(prev => ({ ...prev, visible: false }));
+                              try {
+                                await deleteOrder(selectedOrder.id);
+                                setAlertModal({
+                                  visible: true,
+                                  title: "Success",
+                                  message: "Your order has been cancelled.",
+                                  type: "success",
+                                });
+                                setTimeout(() => {
+                                  setSelectedOrder(null);
+                                }, 1500);
+                              } catch (error) {
+                                console.error("❌ Error cancelling order:", error);
+                                setAlertModal({
+                                  visible: true,
+                                  title: "Error",
+                                  message: "Failed to cancel order. Please try again.",
+                                  type: "error",
+                                });
+                              }
+                            },
+                            style: "secondary",
+                          },
+                        ],
+                      });
+                    }, 400);
                   }}
                 >
-                  <Text style={[styles.detailsButtonText, { color: "#fff" }]}>
+                  <Text style={[styles.detailsButtonText, { color: colors.text }]}>
                     Cancel Order
                   </Text>
                 </TouchableOpacity>
@@ -444,7 +522,12 @@ export default function AccountScreen() {
       const snack = await getSnackById(purchase.snackId, purchase.canteenId);
 
       if (!snack) {
-        Alert.alert("Error", "This item is no longer available");
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "This item is no longer available",
+          type: "error"
+        });
         return;
       }
 
@@ -453,54 +536,94 @@ export default function AccountScreen() {
       setBuyAgainModalVisible(true);
     } catch (error) {
       console.error("❌ Error fetching snack:", error);
-      Alert.alert("Error", "Failed to load item details");
+      setAlertModal({
+        visible: true,
+        title: "Error",
+        message: "Failed to load item details",
+        type: "error"
+      });
     }
   };
 
   const handleAddToCart = (snack) => {
     addToCart(snack);
-    Alert.alert("Success", `${snack.name} added to cart`);
     setBuyAgainModalVisible(false);
+    setAlertModal({
+      visible: true,
+      title: "Success",
+      message: `${snack.name} added to cart`,
+      type: "success"
+    });
   };
 
   const handleOrderNow = (snack) => {
-    Alert.alert(
-      "Payment Method",
-      "How would you like to pay for your order?",
-      [
-        {
-          text: "Cancel",
-          onPress: () => console.log("Order cancelled"),
-          style: "cancel",
-        },
-        {
-          text: "💰 Pay at Cashier",
-          onPress: () => proceedWithOrder(snack, "cashier"),
-        },
-        {
-          text: "📱 Emoney",
-          onPress: () => proceedWithOrder(snack, "gcash"),
-        },
-      ]
-    );
+    setBuyAgainModalVisible(false);
+    setTimeout(() => {
+      setConfirmationModal({
+        visible: true,
+        title: "Payment Method",
+        message: "How would you like to pay for your order?",
+        options: [
+          {
+            text: "💰 Pay at Cashier",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              proceedWithOrder(snack, "cashier");
+            },
+          },
+          {
+            text: "📱 Emoney",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              proceedWithOrder(snack, "gcash");
+            },
+          },
+          {
+            text: "Cancel",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              setTimeout(() => {
+                setBuyAgainModalVisible(true);
+              }, 400);
+            },
+            style: "secondary",
+          },
+        ],
+      });
+    }, 400);
   };
 
   const proceedWithOrder = async (snack, paymentMethod) => {
     try {
       if (!user || !user.uid) {
-        Alert.alert("Error", "User not authenticated");
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "User not authenticated",
+          type: "error"
+        });
         return;
       }
 
       if (!snack.canteenId) {
         console.warn("⚠️ Snack missing canteenId:", snack.name);
-        Alert.alert("Error", "Snack data is incomplete. Please try again.");
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "Snack data is incomplete. Please try again.",
+          type: "error"
+        });
         return;
       }
 
       if (snack.canteenId !== selectedCanteen) {
         console.error("❌ Snack canteen mismatch:", { snackCanteen: snack.canteenId, selectedCanteen });
-        Alert.alert("Error", "Snack is from a different canteen. Please select the correct canteen.");
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "Snack is from a different canteen. Please select the correct canteen.",
+          type: "error"
+        });
         return;
       }
 
@@ -509,10 +632,12 @@ export default function AccountScreen() {
 
       // Emoney minimum ₱100 (PayMongo requirement)
       if (paymentMethod === "gcash" && totalPrice < 100) {
-        Alert.alert(
-          "Minimum Amount",
-          "Emoney payments require a minimum of ₱100.00. Please increase quantity or pay at the cashier."
-        );
+        setAlertModal({
+          visible: true,
+          title: "Minimum Amount",
+          message: "Emoney payments require a minimum of ₱100.00. Please increase quantity or pay at the cashier.",
+          type: "warning"
+        });
         return;
       }
 
@@ -537,15 +662,22 @@ export default function AccountScreen() {
         setBuyAgainModalVisible(false);
       } else {
         // Cashier payment
-        Alert.alert(
-          "Order Confirmed",
-          `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: 💰 Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
-          [{ text: "OK", onPress: () => setBuyAgainModalVisible(false) }]
-        );
+        setBuyAgainModalVisible(false);
+        setAlertModal({
+          visible: true,
+          title: "Order Confirmed",
+          message: `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: 💰 Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
+          type: "success"
+        });
       }
     } catch (error) {
       console.error("❌ Error creating order:", error);
-      Alert.alert("Error", "Failed to place order");
+      setAlertModal({
+        visible: true,
+        title: "Error",
+        message: "Failed to place order",
+        type: "error"
+      });
     }
   };
 
@@ -611,14 +743,14 @@ export default function AccountScreen() {
                 <Text style={[styles.quantityLabel, { color: colors.text }]}>Quantity:</Text>
                 <View style={styles.quantitySelector}>
                   <TouchableOpacity
-                    style={[styles.quantityButton, { backgroundColor: colors.buttonSecondary }]}
+                    style={[styles.quantityButton, { backgroundColor: colors.borderAccent }]}
                     onPress={() => setSelectedQuantity(Math.max(1, selectedQuantity - 1))}
                   >
                     <Text style={[styles.quantityButtonText, { color: colors.text }]}>−</Text>
                   </TouchableOpacity>
                   <Text style={[styles.quantityValue, { color: colors.text }]}>{selectedQuantity}</Text>
                   <TouchableOpacity
-                    style={[styles.quantityButton, { backgroundColor: colors.buttonSecondary }]}
+                    style={[styles.quantityButton, { backgroundColor: colors.borderAccent }]}
                     onPress={() => setSelectedQuantity(selectedQuantity + 1)}
                   >
                     <Text style={[styles.quantityButtonText, { color: colors.text }]}>+</Text>
@@ -1064,7 +1196,12 @@ export default function AccountScreen() {
                     style={[styles.addToCartBtnSmall, { backgroundColor: colors.buttonPrimary }]}
                     onPress={() => {
                       addToCart(item, 1);
-                      Alert.alert("Success", `${item.name} added to cart`);
+                      setAlertModal({
+                        visible: true,
+                        title: "Success",
+                        message: `${item.name} added to cart`,
+                        type: "success",
+                      });
                     }}
                   >
                     <Text style={[styles.addToCartBtnText, { color: colors.buttonText }]}>+ Cart</Text>
@@ -1162,8 +1299,35 @@ export default function AccountScreen() {
         onPaymentConfirmed={() => {
           setShowPaymentQRModal(false);
           setPaymentQrData(null);
-          Alert.alert("Success", "Payment received! Your order is confirmed.");
+          setAlertModal({
+            visible: true,
+            title: "Success",
+            message: "Payment received! Your order is confirmed.",
+            type: "success"
+          });
         }}
+      />
+      <ConfirmationModal
+        visible={confirmationModal.visible}
+        title={confirmationModal.title}
+        message={confirmationModal.message}
+        options={confirmationModal.options}
+        colors={colors}
+      />
+      <AlertModal
+        visible={alertModal.visible}
+        title={alertModal.title}
+        message={alertModal.message}
+        type={alertModal.type}
+        onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+        colors={colors}
+      />
+      <ConfirmationModal
+        visible={cancelOrderConfirmModal.visible}
+        title={cancelOrderConfirmModal.title}
+        message={cancelOrderConfirmModal.message}
+        options={cancelOrderConfirmModal.options}
+        colors={colors}
       />
     </View>
   );

@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { updateUserProfile, getSnackByBarcode, createPreOrder } from "@/services/firestoreService";
+import AlertModal from "@/components/AlertModal";
 import { CartContext } from "@/context/CartContext";
 import { AuthContext } from "@/context/AuthContext";
 import { Colors } from "@/constants/theme";
@@ -27,6 +28,7 @@ export default function Header() {
     const [snackModalVisible, setSnackModalVisible] = useState(false);
     const [isSearching, setIsSearching] = useState(false);
     const [selectedQuantity, setSelectedQuantity] = useState(1);
+    const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" });
     const scanLockRef = useRef(false);
 
     const { selectedCanteen, setSelectedCanteen, addToCart } = React.useContext(CartContext);
@@ -121,11 +123,15 @@ export default function Header() {
 
     const handleAddToCart = () => {
         if (!scannedSnack) return;
-        const itemToAdd = { ...scannedSnack, quantity: selectedQuantity };
         for (let i = 0; i < selectedQuantity; i++) {
             addToCart(scannedSnack);
         }
-        Alert.alert("Success", `${scannedSnack.name} x${selectedQuantity} added to cart`);
+        setAlertModal({
+            visible: true,
+            title: "Success",
+            message: `${scannedSnack.name} x${selectedQuantity} added to cart`,
+            type: "success",
+        });
         setSnackModalVisible(false);
         setScannedSnack(null);
     };
@@ -406,6 +412,14 @@ export default function Header() {
                     </View>
                 </View>
             </Modal>
+            <AlertModal
+                visible={alertModal.visible}
+                title={alertModal.title}
+                message={alertModal.message}
+                type={alertModal.type}
+                onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+                colors={colors}
+            />
         </View>
     );
 }

@@ -6,7 +6,6 @@ import {
   StyleSheet,
   TextInput,
   ActivityIndicator,
-  Alert,
   ScrollView,
   Image,
 } from "react-native";
@@ -14,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { loginUser, registerUser } from "@/services/authService";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import AlertModal from "@/components/AlertModal";
 
 export default function LoginScreen() {
   const [email, setEmail] = useState("");
@@ -23,18 +23,29 @@ export default function LoginScreen() {
   const [credential, setCredential] = useState(""); // Single input for email, username, or student number
   const [loading, setLoading] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
+  const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" as "success" | "error" | "warning" | "info" });
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
 
   const handleLogin = async () => {
     if (isSignUp) {
       if (!email || !password || !username || !studentNumber) {
-        Alert.alert("Error", "Please fill in all fields");
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "Please fill in all fields",
+          type: "error"
+        });
         return;
       }
     } else {
       if (!credential || !password) {
-        Alert.alert("Error", "Please fill in all fields");
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "Please fill in all fields",
+          type: "error"
+        });
         return;
       }
     }
@@ -44,7 +55,12 @@ export default function LoginScreen() {
       if (isSignUp) {
         console.log("Creating account...");
         await registerUser(email, password, username, studentNumber);
-        Alert.alert("Success", "Account created successfully. Please log in.");
+        setAlertModal({
+          visible: true,
+          title: "Success",
+          message: "Account created successfully. Please log in.",
+          type: "success"
+        });
         setIsSignUp(false);
         setEmail("");
         setPassword("");
@@ -54,14 +70,24 @@ export default function LoginScreen() {
         console.log("Logging in with credential:", credential);
         const user = await loginUser(credential, password);
         console.log("Login successful, user:", user.email);
-        Alert.alert("Success", "Logged in successfully!");
+        setAlertModal({
+          visible: true,
+          title: "Success",
+          message: "Logged in successfully!",
+          type: "success"
+        });
         setCredential("");
         setPassword("");
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Authentication failed";
       console.error("Auth error:", message);
-      Alert.alert("Error", message);
+      setAlertModal({
+        visible: true,
+        title: "Error",
+        message: message,
+        type: "error"
+      });
     } finally {
       setLoading(false);
     }
@@ -171,6 +197,15 @@ export default function LoginScreen() {
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      <AlertModal
+        visible={alertModal.visible}
+        title={alertModal.title}
+        message={alertModal.message}
+        type={alertModal.type}
+        onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+        colors={colors}
+      />
     </SafeAreaView>
   );
 }
