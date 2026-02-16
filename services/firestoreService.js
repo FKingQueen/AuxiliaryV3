@@ -108,17 +108,17 @@ export const getCanteenById = async (canteenId) => {
 // Orders Collection
 export const createPreOrder = async (userId, items, totalPrice, paymentMethod) => {
     try {
-        // Ensure all items have canteenId field - this is critical for order filtering
+        // Ensure all items have required fields - this is critical for order creation
         const processedItems = items.map(item => {
             if (!item.canteenId) {
                 console.warn("⚠️ Item missing canteenId:", item.name || item.id);
             }
             return {
-                id: item.id,
+                ...(item.id && { id: item.id }), // Only include id if it exists
                 name: item.name,
                 price: item.price,
                 quantity: item.quantity,
-                category: item.category,
+                category: item.category || "Uncategorized",
                 canteenId: item.canteenId || "UNKNOWN", // Fallback to UNKNOWN if missing
                 ...(item.image && { image: item.image }),
                 ...(item.description && { description: item.description }),
@@ -308,12 +308,51 @@ export const subscribeToUserPurchases = (userId, callback) => {
         where("userId", "==", userId)
     );
     return onSnapshot(q, (snapshot) => {
-        const purchases = [];
+        const purchasesMap = {};
+
+        // Group purchases by orderId
         snapshot.forEach((doc) => {
-            purchases.push({ id: doc.id, ...doc.data() });
+            const purchase = { id: doc.id, ...doc.data() };
+            const orderId = purchase.orderId;
+
+            if (!purchasesMap[orderId]) {
+                // Convert Firestore timestamp to milliseconds if needed
+                let purchasedAt = purchase.purchasedAt;
+                if (purchasedAt && typeof purchasedAt === 'object' && purchasedAt.toMillis) {
+                    purchasedAt = purchasedAt.toMillis();
+                } else if (purchasedAt && typeof purchasedAt === 'object' && purchasedAt.seconds) {
+                    purchasedAt = purchasedAt.seconds * 1000;
+                }
+
+                purchasesMap[orderId] = {
+                    id: orderId,
+                    orderId: orderId,
+                    userId: purchase.userId,
+                    purchasedAt: purchasedAt,
+                    canteenId: purchase.canteenId,
+                    paymentMethod: purchase.paymentMethod,
+                    totalPrice: 0,
+                    items: []
+                };
+            }
+
+            // Add item to the order
+            purchasesMap[orderId].items.push({
+                name: purchase.snackName,
+                quantity: purchase.quantity,
+                price: purchase.price,
+                canteenId: purchase.canteenId
+            });
+
+            // Update total price
+            purchasesMap[orderId].totalPrice += purchase.totalPrice;
         });
+
+        // Convert map to array and sort by date
+        const purchases = Object.values(purchasesMap);
         purchases.sort((a, b) => new Date(b.purchasedAt || 0) - new Date(a.purchasedAt || 0));
-        console.log("🔴 Real-time purchases update:", purchases.length, "purchases");
+
+        console.log("🔴 Real-time purchases update:", purchases.length, "orders (aggregated)");
         callback(purchases);
     }, (error) => {
         console.error("❌ Purchases listener error:", error);

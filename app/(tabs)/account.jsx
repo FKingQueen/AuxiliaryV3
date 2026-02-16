@@ -255,10 +255,13 @@ export default function AccountScreen() {
   const renderOrderDetailsModal = () => {
     if (!selectedOrder) return null;
 
-    const itemsSubtotal = selectedOrder.items.reduce(
-      (total, item) => total + item.price * item.quantity,
-      0
-    );
+    // Handle both order (with items array) and purchase (individual item) structures
+    const itemsSubtotal = selectedOrder.items && Array.isArray(selectedOrder.items)
+      ? selectedOrder.items.reduce(
+        (total, item) => total + item.price * item.quantity,
+        0
+      )
+      : (selectedOrder.price * selectedOrder.quantity) || selectedOrder.totalPrice;
 
     return (
       <Modal
@@ -319,7 +322,7 @@ export default function AccountScreen() {
                       fontSize: 14,
                     }]}
                   >
-                    {selectedOrder.paymentStatus}
+                    {selectedOrder.paymentStatus || "✓ Completed"}
                   </Text>
                 </View>
               </View>
@@ -336,8 +339,8 @@ export default function AccountScreen() {
                     Date:
                   </Text>
                   <Text style={[styles.detailsValue, { color: colors.text }]}>
-                    {new Date(selectedOrder.createdAt).toLocaleDateString()}{" "}
-                    {new Date(selectedOrder.createdAt).toLocaleTimeString([], {
+                    {new Date(selectedOrder.createdAt || selectedOrder.purchasedAt).toLocaleDateString()}{" "}
+                    {new Date(selectedOrder.createdAt || selectedOrder.purchasedAt).toLocaleTimeString([], {
                       hour: "2-digit",
                       minute: "2-digit",
                     })}
@@ -392,9 +395,29 @@ export default function AccountScreen() {
                     </View>
                   ))
                 ) : (
-                  <Text style={[styles.noItems, { color: colors.textSecondary }]}>
-                    No items
-                  </Text>
+                  <View style={styles.detailsItemRow}>
+                    <View style={styles.detailsItemInfo}>
+                      <Text style={[styles.detailsItemName, { color: colors.text }]}>
+                        {selectedOrder.snackName || "Item"}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.detailsItemQuantity,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {selectedOrder.quantity}x @ ₱{(selectedOrder.price || 0).toFixed(2)} each
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.detailsItemPrice,
+                        { color: colors.accentGreen },
+                      ]}
+                    >
+                      ₱{((selectedOrder.price || 0) * (selectedOrder.quantity || 1)).toFixed(2)}
+                    </Text>
+                  </View>
                 )}
               </View>
 
@@ -423,7 +446,7 @@ export default function AccountScreen() {
                   <Text
                     style={[styles.totalPrice, { color: colors.accentGreen }]}
                   >
-                    ₱{selectedOrder.totalPrice.toFixed(2)}
+                    ₱{(selectedOrder.totalPrice || 0).toFixed(2)}
                   </Text>
                 </View>
               </View>
@@ -517,29 +540,155 @@ export default function AccountScreen() {
 
   const handleBuyAgain = async (purchase) => {
     try {
-      console.log("🛒 Fetching snack for Buy Again:", purchase.snackId, "from canteen:", purchase.canteenId);
+      console.log("🛒 Order Again for purchase:", purchase.id, "Items:", purchase.items?.length || 1);
 
-      const snack = await getSnackById(purchase.snackId, purchase.canteenId);
+      // Calculate total price from all items
+      const totalPrice = purchase.items && purchase.items.length > 0
+        ? purchase.items.reduce((sum, item) => sum + (item.price * item.quantity), 0)
+        : purchase.totalPrice;
 
-      if (!snack) {
+      // Close the purchases tab modal/screen (iOS doesn't support stacked modals)
+      setTimeout(() => {
+        setConfirmationModal({
+          visible: true,
+          title: "Payment Method",
+          message: "How would you like to pay for your order?",
+          options: [
+            {
+              text: "💰 Pay at Cashier",
+              onPress: () => {
+                setConfirmationModal(prev => ({ ...prev, visible: false }));
+                proceedWithPurchaseOrder(purchase, "cashier", totalPrice);
+              },
+            },
+            {
+              text: "📱 Emoney",
+              onPress: () => {
+                setConfirmationModal(prev => ({ ...prev, visible: false }));
+                proceedWithPurchaseOrder(purchase, "gcash", totalPrice);
+              },
+            },
+            {
+              text: "Cancel",
+              onPress: () => {
+                setConfirmationModal(prev => ({ ...prev, visible: false }));
+              },
+              style: "secondary",
+            },
+          ],
+        });
+      }, 400);
+    } catch (error) {
+      console.error("❌ Error in Order Again:", error);
+      setAlertModal({
+        visible: true,
+        title: "Error",
+        message: "Failed to process order again",
+        type: "error"
+      });
+    }
+  };
+
+  const proceedWithPurchaseOrder = async (purchase, paymentMethod, totalPrice) => {
+    try {
+      if (!user || !user.uid) {
         setAlertModal({
           visible: true,
           title: "Error",
-          message: "This item is no longer available",
+          message: "User not authenticated",
           type: "error"
         });
         return;
       }
 
-      setSelectedSnack(snack);
-      setSelectedQuantity(1);
-      setBuyAgainModalVisible(true);
+      // Check if canteen is selected
+      if (!selectedCanteen) {
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "Please select a canteen first",
+          type: "error"
+        });
+        return;
+      }
+
+      // Emoney minimum ₱100 (PayMongo requirement)
+      if (paymentMethod === "gcash" && totalPrice < 100) {
+        setAlertModal({
+          visible: true,
+          title: "Minimum Amount",
+          message: "Emoney payments require a minimum of ₱100.00. Please pay at the cashier instead.",
+          type: "warning"
+        });
+        return;
+      }
+
+      // Prepare items for new order - filter by selected canteen
+      let itemsToOrder = [];
+      if (purchase.items && purchase.items.length > 0) {
+        itemsToOrder = purchase.items
+          .filter(item => item.canteenId === selectedCanteen)
+          .map(item => ({
+            // Map purchase item structure to order item structure
+            name: item.name,
+            quantity: item.quantity,
+            price: item.price,
+            canteenId: item.canteenId,
+            category: item.category || "Uncategorized",
+            image: item.image,
+            description: item.description
+          }));
+      }
+
+      if (itemsToOrder.length === 0) {
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "No items from this canteen in the order",
+          type: "error"
+        });
+        return;
+      }
+
+      console.log("📦 Creating reorder with items:", itemsToOrder);
+
+      // Create new order with the same items
+      const order = await createPreOrder(
+        user.uid,
+        itemsToOrder,
+        totalPrice,
+        paymentMethod
+      );
+
+      console.log("✅ Order created successfully from purchase:", order.id);
+
+      // Build item names string for confirmation
+      const itemsText = itemsToOrder.map(item => `${item.name} x${item.quantity}`).join(", ");
+
+      if (paymentMethod === "gcash") {
+        // Emoney payment - show QR
+        const qrPaymentData = await createQRPayment(
+          order.id,
+          totalPrice,
+          `Reorder: ${itemsText} from ${selectedCanteen}`
+        );
+        setPaymentQrData(qrPaymentData);
+        setShowPaymentQRModal(true);
+      } else {
+        // Cashier payment
+        setAlertModal({
+          visible: true,
+          title: "Order Confirmed",
+          message: `Reorder placed!\n\nItems: ${itemsText}\nTotal: ₱${totalPrice.toFixed(2)}\n\nPayment Method: 💰 Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
+          type: "success"
+        });
+      }
     } catch (error) {
-      console.error("❌ Error fetching snack:", error);
+      console.error("❌ Error creating reorder:", error);
       setAlertModal({
         visible: true,
         title: "Error",
-        message: "Failed to load item details",
+        message: "Failed to place order: " + (error.message || "Unknown error"),
         type: "error"
       });
     }
@@ -1023,22 +1172,17 @@ export default function AccountScreen() {
 
   const renderPurchases = () => {
     if (loading) {
-      return <ActivityIndicator size="large" color={colors.accentGreen} />;
+      return (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={colors.accentGreen} />
+          <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading purchases...</Text>
+        </View>
+      );
     }
 
     // Use selectedCanteen from CartContext (synced in real-time when canteen changes in Header)
     const currentCanteen = selectedCanteen || "CAFSD";
     console.log("?? Filtering purchases for canteen:", currentCanteen, "Total purchases:", purchases.length, "Source: CartContext");
-
-    // Log ALL purchases to see exact structure
-    purchases.slice(0, 3).forEach((purchase, idx) => {
-      console.log(`?? Purchase ${idx}:`, {
-        id: purchase.id?.slice(0, 8),
-        snackName: purchase.snackName,
-        canteenId: purchase.canteenId,
-        hasItems: Array.isArray(purchase.items),
-      });
-    });
 
     // Filter purchases based on selected canteen
     const filteredPurchases = purchases.filter((purchase) => {
@@ -1053,12 +1197,8 @@ export default function AccountScreen() {
       } else if (purchase.canteenId) {
         // Individual item purchase with top-level canteenId
         const match = purchase.canteenId === currentCanteen;
-        const purchaseCanteenLength = purchase.canteenId?.length || 0;
-        const currentCanteenLength = currentCanteen?.length || 0;
         if (!match) {
-          console.log(`?? Purchase ${purchase.id.slice(0, 8)}: canteen='${purchase.canteenId}'(len=${purchaseCanteenLength}) vs selected='${currentCanteen}'(len=${currentCanteenLength}) MISMATCH`);
-        } else {
-          console.log(`? Purchase ${purchase.id.slice(0, 8)}: canteen='${purchase.canteenId}' MATCHES '${currentCanteen}'`);
+          console.log(`?? Purchase ${purchase.id.slice(0, 8)}: canteen='${purchase.canteenId}' vs selected='${currentCanteen}' MISMATCH`);
         }
         return match;
       }
@@ -1069,31 +1209,97 @@ export default function AccountScreen() {
     console.log("? Filtered purchases for", currentCanteen, ":", filteredPurchases.length);
 
     if (filteredPurchases.length === 0) {
-      return <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No purchases yet for {currentCanteen || "your canteen"}</Text>;
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No purchases yet for {currentCanteen || "your canteen"}</Text>
+          <Text style={[styles.subText, { color: colors.textSecondary }]}>Your purchase history will appear here</Text>
+        </View>
+      );
     }
 
     return (
-      <ScrollView contentContainerStyle={styles.listContent}>
-        {filteredPurchases.map((purchase) => (
-          <View key={purchase.id} style={[styles.purchaseCard, { backgroundColor: colors.backgroundSecondary }]}>
-            <Text style={[styles.purchaseName, { color: colors.text }]}>{purchase.snackName || "Snack"}</Text>
-            <Text style={[styles.purchaseDetails, { color: colors.textSecondary }]}>
-              Qty: {purchase.quantity} | ₱{purchase.price.toFixed(2)} each
-            </Text>
-            <Text style={[styles.purchaseTotal, { color: colors.accentGreen }]}>
-              Total: ₱{purchase.totalPrice.toFixed(2)}
-            </Text>
-            <Text style={[styles.purchaseDate, { color: colors.textSecondary }]}>
-              {new Date(purchase.purchasedAt).toLocaleDateString()} • {purchase.canteenId || "Unknown Canteen"}
-            </Text>
-            <TouchableOpacity
-              style={[styles.buyAgainButton, { backgroundColor: colors.buttonPrimary }]}
-              onPress={() => handleBuyAgain(purchase)}
-            >
-              <Text style={[styles.buyAgainText, { color: colors.buttonText }]}>Buy Again</Text>
-            </TouchableOpacity>
-          </View>
-        ))}
+      <ScrollView
+        contentContainerStyle={styles.listContent}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { }} />}
+      >
+        {filteredPurchases.map((purchase) => {
+          return (
+            <View key={purchase.id} style={[styles.orderCard, { backgroundColor: colors.backgroundSecondary }]}>
+              <View style={styles.orderHeader}>
+                <Text style={[styles.orderId, { color: colors.text }]}>Order #{purchase.id.slice(0, 8)}</Text>
+                <Text style={[styles.paymentStatus, { color: colors.accentGreen }]}>✓ Completed</Text>
+              </View>
+              <Text style={[styles.orderDate, { color: colors.textSecondary }]}>
+                {purchase.purchasedAt && !isNaN(new Date(purchase.purchasedAt)) ? new Date(purchase.purchasedAt).toLocaleDateString() : "Date unavailable"}
+              </Text>
+
+              {/* Display purchased items */}
+              <View style={styles.itemsContainer}>
+                <Text style={[styles.itemsLabel, { color: colors.text }]}>Items:</Text>
+                {purchase.items && purchase.items.length > 0 ? (
+                  purchase.items
+                    .filter((item) => item.canteenId === selectedCanteen)
+                    .map((item, index) => (
+                      <View key={index} style={styles.itemRow}>
+                        <Text style={[styles.itemName, { color: colors.text }]}>
+                          {item.name} x{item.quantity} @ ₱{item.price.toFixed(2)} each
+                        </Text>
+                        <Text style={[styles.itemPrice, { color: colors.accentGreen }]}>
+                          ₱{(item.price * item.quantity).toFixed(2)}
+                        </Text>
+                      </View>
+                    ))
+                ) : (
+                  <View style={styles.itemRow}>
+                    <Text style={[styles.itemName, { color: colors.text }]}>
+                      {purchase.snackName || "Snack"} x{purchase.quantity} @ ₱{purchase.price.toFixed(2)} each
+                    </Text>
+                    <Text style={[styles.itemPrice, { color: colors.accentGreen }]}>
+                      ₱{(purchase.price * purchase.quantity).toFixed(2)}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Calculate total */}
+              {(() => {
+                let total = purchase.totalPrice;
+                if (purchase.items && purchase.items.length > 0) {
+                  total = purchase.items
+                    .filter((item) => item.canteenId === selectedCanteen)
+                    .reduce((sum, item) => sum + item.price * item.quantity, 0);
+                }
+                return (
+                  <Text style={[styles.orderTotal, { color: colors.accentGreen }]}>
+                    Total: ₱{total.toFixed(2)}
+                  </Text>
+                );
+              })()}
+
+              <Text style={[styles.paymentMethod, { color: colors.textSecondary }]}>
+                Canteen: {purchase.canteenId || "Unknown"}
+              </Text>
+
+              <View style={styles.buttonRow}>
+                <TouchableOpacity
+                  style={[styles.buyAgainButton, { backgroundColor: colors.buttonPrimary, flex: 1 }]}
+                  onPress={() => handleBuyAgain(purchase)}
+                >
+                  <Text style={[styles.viewButtonText, { color: colors.buttonText }]}>Order Again</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.viewButton, { backgroundColor: colors.buttonPrimary, flex: 1 }]}
+                  onPress={() => {
+                    setSelectedOrder(purchase);
+                    setDetailsModalVisible(true);
+                  }}
+                >
+                  <Text style={[styles.viewButtonText, { color: colors.buttonText }]}>View Details</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          );
+        })}
       </ScrollView>
     );
   };
