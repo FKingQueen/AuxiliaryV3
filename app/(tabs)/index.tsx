@@ -16,6 +16,7 @@ import { getSnacksByCanteen, createPreOrder } from "@/services/firestoreService"
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
 import AlertModal from "@/components/AlertModal";
+import Toast from "@/components/Toast";
 import ConfirmationModal, { ConfirmationOption } from "@/components/ConfirmationModal";
 import { CartContext } from "@/context/CartContext";
 import { AuthContext } from "@/context/AuthContext";
@@ -49,6 +50,7 @@ export default function HomeScreen() {
   const [showQRModal, setShowQRModal] = useState(false);
   const [qrData, setQrData] = useState<any>(null);
   const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" as "success" | "error" | "info" | "warning" });
+  const [toast, setToast] = useState({ visible: false, message: "", type: "success" as "success" | "error" | "info" | "warning" });
   const [confirmationModal, setConfirmationModal] = useState({ visible: false, title: "", message: "", options: [] as ConfirmationOption[] });
   const { selectedCanteen, addToCart } = React.useContext(CartContext);
   const { user } = React.useContext(AuthContext);
@@ -120,9 +122,8 @@ export default function HomeScreen() {
 
   const handleAddToCart = (snack: Snack) => {
     addToCart(snack);
-    setAlertModal({
+    setToast({
       visible: true,
-      title: "Success",
       message: `${snack.name} added to cart`,
       type: "success",
     });
@@ -499,7 +500,10 @@ export default function HomeScreen() {
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <View style={[styles.container, { backgroundColor: colors.background, overflow: 'hidden' }]}>
+      {/* Background Decorations */}
+      <View style={{ position: 'absolute', top: -100, right: -100, width: 300, height: 300, borderRadius: 150, backgroundColor: colors.accentGreen, opacity: 0.15 }} />
+      <View style={{ position: 'absolute', bottom: -50, left: -80, width: 200, height: 200, borderRadius: 100, backgroundColor: colors.accentGreen, opacity: 0.15 }} />
       {/* Search Bar and Filter */}
       <View style={[styles.searchFilterContainer, { backgroundColor: colors.backgroundSecondary }]}>
         <TextInput
@@ -588,6 +592,14 @@ export default function HomeScreen() {
         message={alertModal.message}
         type={alertModal.type as "success" | "error" | "info" | "warning"}
         onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+        colors={colors}
+      />
+
+      <Toast
+        visible={toast.visible}
+        message={toast.message}
+        type={toast.type}
+        onDismiss={() => setToast({ ...toast, visible: false })}
         colors={colors}
       />
 

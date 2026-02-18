@@ -21,6 +21,7 @@ import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, getSna
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
 import AlertModal from "@/components/AlertModal";
+import Toast from "@/components/Toast";
 import ConfirmationModal from "@/components/ConfirmationModal";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
@@ -45,6 +46,7 @@ export default function AccountScreen() {
   const [paymentQrData, setPaymentQrData] = useState(null);
   const [confirmationModal, setConfirmationModal] = useState({ visible: false, title: "", message: "", options: [] });
   const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" });
+  const [toast, setToast] = useState({ visible: false, message: "", type: "success" });
   const [cancelOrderConfirmModal, setCancelOrderConfirmModal] = useState({ visible: false, title: "", message: "", options: [] });
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
@@ -317,12 +319,29 @@ export default function AccountScreen() {
                   </Text>
                   <Text
                     style={[{
-                      color: selectedOrder.paymentStatus === "Paid" ? colors.accentGreen : "#dc3545",
+                      color: (() => {
+                        if (selectedOrder.purchasedAt) return colors.accentGreen;
+                        if (selectedOrder.paymentStatus === "Paid") return colors.accentGreen;
+                        if (selectedOrder.paymentStatus === "Pending Payment") return "#f59e0b";
+                        return "#dc3545";
+                      })(),
                       fontWeight: "bold",
                       fontSize: 14,
                     }]}
                   >
-                    {selectedOrder.paymentStatus || "✓ Completed"}
+                    {(() => {
+                      if (selectedOrder.purchasedAt) return "✓ Completed";
+                      if (selectedOrder.paymentStatus === "Paid") {
+                        if (selectedOrder.paymentMethod === "cashier") {
+                          return selectedOrder.status === "Picked Up" ? "Paid" : "Paid | Preparing";
+                        }
+                        if (selectedOrder.status === "Ready") return "Paid | Ready for Pickup";
+                        if (selectedOrder.status === "Picked Up") return "Paid | Picked Up";
+                        return "Paid | Preparing";
+                      }
+                      if (selectedOrder.paymentStatus === "Pending Payment") return "Pending Payment";
+                      return selectedOrder.paymentStatus || "To Be Paid";
+                    })()}
                   </Text>
                 </View>
               </View>
@@ -465,67 +484,22 @@ export default function AccountScreen() {
                   Close
                 </Text>
               </TouchableOpacity>
-              {selectedOrder.paymentMethod !== "gcash" && (
-                <TouchableOpacity
-                  style={[
-                    styles.detailsButton,
-                    { backgroundColor: colors.borderAccent },
-                  ]}
-                  onPress={() => {
-                    // Close details modal first (iOS doesn't support stacked modals)
-                    setDetailsModalVisible(false);
-                    setTimeout(() => {
-                      setCancelOrderConfirmModal({
-                        visible: true,
-                        title: "Cancel Order",
-                        message: "Are you sure you want to cancel this order?",
-                        options: [
-                          {
-                            text: "No",
-                            onPress: () => {
-                              setCancelOrderConfirmModal(prev => ({ ...prev, visible: false }));
-                              setTimeout(() => {
-                                setDetailsModalVisible(true);
-                              }, 400);
-                            },
-                          },
-                          {
-                            text: "Yes, Cancel",
-                            onPress: async () => {
-                              setCancelOrderConfirmModal(prev => ({ ...prev, visible: false }));
-                              try {
-                                await deleteOrder(selectedOrder.id);
-                                setAlertModal({
-                                  visible: true,
-                                  title: "Success",
-                                  message: "Your order has been cancelled.",
-                                  type: "success",
-                                });
-                                setTimeout(() => {
-                                  setSelectedOrder(null);
-                                }, 1500);
-                              } catch (error) {
-                                console.error("❌ Error cancelling order:", error);
-                                setAlertModal({
-                                  visible: true,
-                                  title: "Error",
-                                  message: "Failed to cancel order. Please try again.",
-                                  type: "error",
-                                });
-                              }
-                            },
-                            style: "secondary",
-                          },
-                        ],
-                      });
-                    }, 400);
-                  }}
-                >
-                  <Text style={[styles.detailsButtonText, { color: colors.text }]}>
-                    Cancel Order
-                  </Text>
-                </TouchableOpacity>
-              )}
+              <TouchableOpacity
+                style={[
+                  styles.detailsButton,
+                  { backgroundColor: colors.buttonPrimary },
+                ]}
+                onPress={() => {
+                  setDetailsModalVisible(false);
+                  setTimeout(() => {
+                    handleBuyAgain(selectedOrder);
+                  }, 400);
+                }}
+              >
+                <Text style={[styles.detailsButtonText, { color: colors.buttonText }]}>
+                  Order Again
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
           <TouchableOpacity
@@ -697,9 +671,8 @@ export default function AccountScreen() {
   const handleAddToCart = (snack) => {
     addToCart(snack);
     setBuyAgainModalVisible(false);
-    setAlertModal({
+    setToast({
       visible: true,
-      title: "Success",
       message: `${snack.name} added to cart`,
       type: "success"
     });
@@ -1402,9 +1375,8 @@ export default function AccountScreen() {
                     style={[styles.addToCartBtnSmall, { backgroundColor: colors.buttonPrimary }]}
                     onPress={() => {
                       addToCart(item, 1);
-                      setAlertModal({
+                      setToast({
                         visible: true,
-                        title: "Success",
                         message: `${item.name} added to cart`,
                         type: "success",
                       });
@@ -1422,7 +1394,10 @@ export default function AccountScreen() {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <View style={[styles.container, { backgroundColor: colors.background, overflow: 'hidden' }]}>
+      {/* Background Decorations */}
+      <View style={{ position: 'absolute', top: -100, right: -100, width: 300, height: 300, borderRadius: 150, backgroundColor: colors.accentGreen, opacity: 0.15, zIndex: 0 }} />
+      <View style={{ position: 'absolute', bottom: -50, left: -80, width: 200, height: 200, borderRadius: 100, backgroundColor: colors.accentGreen, opacity: 0.15, zIndex: 0 }} />
       <View style={[styles.profileContainer, { backgroundColor: colors.backgroundSecondary }]}>
         <View style={styles.profileInfo}>
           <Text style={[styles.profileText, { color: colors.text }]}>{userProfile?.email || user?.email}</Text>
@@ -1526,6 +1501,13 @@ export default function AccountScreen() {
         message={alertModal.message}
         type={alertModal.type}
         onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+        colors={colors}
+      />
+      <Toast
+        visible={toast.visible}
+        message={toast.message}
+        type={toast.type}
+        onDismiss={() => setToast({ ...toast, visible: false })}
         colors={colors}
       />
       <ConfirmationModal

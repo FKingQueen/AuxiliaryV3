@@ -13,6 +13,7 @@ import { createPreOrder } from "@/services/firestoreService";
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
 import AlertModal from "@/components/AlertModal";
+import Toast from "@/components/Toast";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 
@@ -25,6 +26,7 @@ export default function CartScreen() {
   const [showQRModal, setShowQRModal] = useState(false);
   const [qrData, setQrData] = useState(null);
   const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" });
+  const [toast, setToast] = useState({ visible: false, message: "", type: "success" });
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
 
@@ -135,16 +137,18 @@ export default function CartScreen() {
       } else {
         // Cashier payment - proceed normally
         console.log("🧹 Removing checked out items from cart");
-        const remainingItems = cartItems.filter(item =>
-          selectedItems.every(selectedItem => selectedItem.id !== item.id)
-        );
-        setCartItems(remainingItems);
-        setShowPaymentOptions(false);
 
-        // Delay to ensure state updates and UI is ready before showing modal
+        // Show toast first
+        setToast({ visible: true, message: "Order placed successfully! Your order is now available in your Pre-Orders section.", type: "success" });
+
+        // Then clear cart after a short delay to ensure toast renders
         setTimeout(() => {
-          setAlertModal({ visible: true, title: "Success", message: "Order placed successfully!\n\nYour order is now available in your Pre-Orders section.", type: "success" });
-        }, 300);
+          const remainingItems = cartItems.filter(item =>
+            selectedItems.every(selectedItem => selectedItem.id !== item.id)
+          );
+          setCartItems(remainingItems);
+          setShowPaymentOptions(false);
+        }, 100);
       }
     } catch (_error) {
       console.error("❌ Checkout error:", _error);
@@ -190,8 +194,20 @@ export default function CartScreen() {
 
   if (filteredCartItems.length === 0) {
     return (
-      <View style={[styles.emptyContainer, { backgroundColor: colors.background }]}>
-        <Text style={[styles.emptyText, { color: colors.textSecondary }]}>Your cart is empty for this canteen</Text>
+      <View style={{ flex: 1, position: "relative", backgroundColor: colors.background, overflow: 'hidden' }}>
+        {/* Background Decorations */}
+        <View style={{ position: 'absolute', top: -100, right: -100, width: 300, height: 300, borderRadius: 150, backgroundColor: colors.accentGreen, opacity: 0.15 }} />
+        <View style={{ position: 'absolute', bottom: -50, left: -80, width: 200, height: 200, borderRadius: 100, backgroundColor: colors.accentGreen, opacity: 0.15 }} />
+        <Toast
+          visible={toast.visible}
+          message={toast.message}
+          type={toast.type}
+          onDismiss={() => setToast({ ...toast, visible: false })}
+          colors={colors}
+        />
+        <View style={[styles.emptyContainer, { backgroundColor: colors.background }]}>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>Your cart is empty for this canteen</Text>
+        </View>
         <AlertModal
           visible={alertModal.visible}
           title={alertModal.title}
@@ -205,99 +221,111 @@ export default function CartScreen() {
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <SectionList
-        sections={groupedCartItems}
-        renderItem={renderCartItem}
-        renderSectionHeader={({ section: { title } }) => (
-          <View style={[styles.dateHeader, { backgroundColor: colors.background }]}>
-            <Text style={[styles.dateHeaderText, { color: colors.textSecondary }]}>{title}</Text>
-          </View>
-        )}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-      />
-      <View style={[styles.summaryContainer, { backgroundColor: colors.backgroundSecondary, borderTopColor: colors.divider }]}>
-        <View style={styles.totalRow}>
-          <Text style={[styles.totalLabel, { color: colors.text }]}>Total ({selectedItems.length} item{selectedItems.length !== 1 ? 's' : ''}):</Text>
-          <Text style={[styles.totalPrice, { color: colors.accentGreen }]}>₱{selectedItems.reduce((total, item) => total + item.price * item.quantity, 0).toFixed(2)}</Text>
-        </View>
-        {!showPaymentOptions ? (
-          <TouchableOpacity
-            style={[styles.checkoutButton, { backgroundColor: colors.buttonPrimary }]}
-            onPress={() => {
-              if (selectedItems.length === 0) {
-                setAlertModal({ visible: true, title: "No Items Selected", message: "Please select at least one item to checkout", type: "warning" });
-              } else {
-                setShowPaymentOptions(true);
-              }
-            }}
-            disabled={loading || selectedItems.length === 0}
-          >
-            <Text style={[styles.checkoutText, { color: colors.buttonText }]}>Checkout</Text>
-          </TouchableOpacity>
-        ) : (
-          <>
-            <TouchableOpacity
-              style={[styles.checkoutButton, { backgroundColor: colors.buttonPrimary }]}
-              onPress={() => handleCheckout("gcash")}
-              disabled={loading}
-            >
-              {loading ? (
-                <ActivityIndicator color={colors.buttonText} />
-              ) : (
-                <Text style={[styles.checkoutText, { color: colors.buttonText }]}>📱 Emoney</Text>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.payLaterButton, { backgroundColor: colors.textSecondary }]}
-              onPress={() => handleCheckout("cashier")}
-              disabled={loading}
-            >
-              {loading ? (
-                <ActivityIndicator color={colors.buttonText} />
-              ) : (
-                <Text style={[styles.checkoutText, { color: colors.buttonText }]}>💰 Pay at Cashier</Text>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.cancelButton, { borderColor: colors.textSecondary }]}
-              onPress={() => setShowPaymentOptions(false)}
-              disabled={loading}
-            >
-              <Text style={[styles.cancelText, { color: colors.textSecondary }]}>Cancel</Text>
-            </TouchableOpacity>
-          </>
-        )}
-      </View>
-
-      {/* QR Payment Modal */}
-      <QRPaymentModal
-        visible={showQRModal}
-        qrData={qrData}
-        onClose={() => {
-          setShowQRModal(false);
-          setQrData(null);
-        }}
-        onPaymentConfirmed={() => {
-          setShowQRModal(false);
-          setQrData(null);
-          // Remove checked out items
-          const remainingItems = cartItems.filter(item =>
-            selectedItems.every(selectedItem => selectedItem.id !== item.id)
-          );
-          setCartItems(remainingItems);
-          setAlertModal({ visible: true, title: "Success", message: "Payment received! Your order is confirmed.", type: "success" });
-        }}
-      />
-      <AlertModal
-        visible={alertModal.visible}
-        title={alertModal.title}
-        message={alertModal.message}
-        type={alertModal.type}
-        onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+    <View style={{ flex: 1, position: "relative", backgroundColor: colors.background, overflow: 'hidden' }}>
+      {/* Background Decorations */}
+      <View style={{ position: 'absolute', top: -100, right: -100, width: 300, height: 300, borderRadius: 150, backgroundColor: colors.accentGreen, opacity: 0.15 }} />
+      <View style={{ position: 'absolute', bottom: -50, left: -80, width: 200, height: 200, borderRadius: 100, backgroundColor: colors.accentGreen, opacity: 0.15 }} />
+      <Toast
+        visible={toast.visible}
+        message={toast.message}
+        type={toast.type}
+        onDismiss={() => setToast({ ...toast, visible: false })}
         colors={colors}
       />
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <SectionList
+          sections={groupedCartItems}
+          renderItem={renderCartItem}
+          renderSectionHeader={({ section: { title } }) => (
+            <View style={[styles.dateHeader, { backgroundColor: colors.background }]}>
+              <Text style={[styles.dateHeaderText, { color: colors.textSecondary }]}>{title}</Text>
+            </View>
+          )}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+        />
+        <View style={[styles.summaryContainer, { backgroundColor: colors.backgroundSecondary, borderTopColor: colors.divider }]}>
+          <View style={styles.totalRow}>
+            <Text style={[styles.totalLabel, { color: colors.text }]}>Total ({selectedItems.length} item{selectedItems.length !== 1 ? 's' : ''}):</Text>
+            <Text style={[styles.totalPrice, { color: colors.accentGreen }]}>₱{selectedItems.reduce((total, item) => total + item.price * item.quantity, 0).toFixed(2)}</Text>
+          </View>
+          {!showPaymentOptions ? (
+            <TouchableOpacity
+              style={[styles.checkoutButton, { backgroundColor: colors.buttonPrimary }]}
+              onPress={() => {
+                if (selectedItems.length === 0) {
+                  setAlertModal({ visible: true, title: "No Items Selected", message: "Please select at least one item to checkout", type: "warning" });
+                } else {
+                  setShowPaymentOptions(true);
+                }
+              }}
+              disabled={loading || selectedItems.length === 0}
+            >
+              <Text style={[styles.checkoutText, { color: colors.buttonText }]}>Checkout</Text>
+            </TouchableOpacity>
+          ) : (
+            <>
+              <TouchableOpacity
+                style={[styles.checkoutButton, { backgroundColor: colors.buttonPrimary }]}
+                onPress={() => handleCheckout("gcash")}
+                disabled={loading}
+              >
+                {loading ? (
+                  <ActivityIndicator color={colors.buttonText} />
+                ) : (
+                  <Text style={[styles.checkoutText, { color: colors.buttonText }]}>📱 Emoney</Text>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.payLaterButton, { backgroundColor: colors.textSecondary }]}
+                onPress={() => handleCheckout("cashier")}
+                disabled={loading}
+              >
+                {loading ? (
+                  <ActivityIndicator color={colors.buttonText} />
+                ) : (
+                  <Text style={[styles.checkoutText, { color: colors.buttonText }]}>💰 Pay at Cashier</Text>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.cancelButton, { borderColor: colors.textSecondary }]}
+                onPress={() => setShowPaymentOptions(false)}
+                disabled={loading}
+              >
+                <Text style={[styles.cancelText, { color: colors.textSecondary }]}>Cancel</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
+
+        {/* QR Payment Modal */}
+        <QRPaymentModal
+          visible={showQRModal}
+          qrData={qrData}
+          onClose={() => {
+            setShowQRModal(false);
+            setQrData(null);
+          }}
+          onPaymentConfirmed={() => {
+            setShowQRModal(false);
+            setQrData(null);
+            // Remove checked out items
+            const remainingItems = cartItems.filter(item =>
+              selectedItems.every(selectedItem => selectedItem.id !== item.id)
+            );
+            setCartItems(remainingItems);
+            setAlertModal({ visible: true, title: "Success", message: "Payment received! Your order is confirmed.", type: "success" });
+          }}
+        />
+        <AlertModal
+          visible={alertModal.visible}
+          title={alertModal.title}
+          message={alertModal.message}
+          type={alertModal.type}
+          onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+          colors={colors}
+        />
+      </View>
     </View>
   );
 }

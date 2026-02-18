@@ -14,6 +14,7 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { updateUserProfile, getSnackByBarcode, createPreOrder } from "@/services/firestoreService";
 import AlertModal from "@/components/AlertModal";
+import Toast from "@/components/Toast";
 import { CartContext } from "@/context/CartContext";
 import { AuthContext } from "@/context/AuthContext";
 import { Colors } from "@/constants/theme";
@@ -29,6 +30,7 @@ export default function Header() {
     const [isSearching, setIsSearching] = useState(false);
     const [selectedQuantity, setSelectedQuantity] = useState(1);
     const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" });
+    const [toast, setToast] = useState({ visible: false, message: "", type: "success" });
     const scanLockRef = useRef(false);
 
     const { selectedCanteen, setSelectedCanteen, addToCart } = React.useContext(CartContext);
@@ -126,9 +128,8 @@ export default function Header() {
         for (let i = 0; i < selectedQuantity; i++) {
             addToCart(scannedSnack);
         }
-        setAlertModal({
+        setToast({
             visible: true,
-            title: "Success",
             message: `${scannedSnack.name} x${selectedQuantity} added to cart`,
             type: "success",
         });
@@ -420,6 +421,13 @@ export default function Header() {
                 onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
                 colors={colors}
             />
+            <Toast
+                visible={toast.visible}
+                message={toast.message}
+                type={toast.type}
+                onDismiss={() => setToast({ ...toast, visible: false })}
+                colors={colors}
+            />
         </View>
     );
 }
@@ -436,7 +444,7 @@ const styles = StyleSheet.create({
         borderBottomColor: "#A9A9A9",
     },
     headerButton: {
-        flex: 1,
+        width: "25%",
         paddingVertical: 8,
         paddingHorizontal: 4,
         borderRadius: 5,
