@@ -17,7 +17,7 @@ import QRCode from "react-native-qrcode-svg";
 import { AuthContext } from "@/context/AuthContext";
 import { CartContext } from "@/context/CartContext";
 // logoutUser moved to AuthContext as logout()
-import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, getSnackById, createPreOrder, getSnacksByCanteen, deleteOrder } from "@/services/firestoreService";
+import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, createPreOrder, getSnacksByCanteen, deleteOrder } from "@/services/firestoreService";
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
 import AlertModal from "@/components/AlertModal";
@@ -36,9 +36,6 @@ export default function AccountScreen() {
   const [userProfile, setUserProfile] = useState(null);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [detailsModalVisible, setDetailsModalVisible] = useState(false);
-  const [buyAgainModalVisible, setBuyAgainModalVisible] = useState(false);
-  const [selectedSnack, setSelectedSnack] = useState(null);
-  const [selectedQuantity, setSelectedQuantity] = useState(1);
   const [snacks, setSnacks] = useState([]);
   const [qrModalVisible, setQrModalVisible] = useState(false);
   const [selectedOrderForQR, setSelectedOrderForQR] = useState(null);
@@ -476,7 +473,7 @@ export default function AccountScreen() {
               <TouchableOpacity
                 style={[
                   styles.detailsButton,
-                  { backgroundColor: colors.textSecondary },
+                  { backgroundColor: colors.textSecondary, flex: 1 },
                 ]}
                 onPress={() => setDetailsModalVisible(false)}
               >
@@ -484,22 +481,44 @@ export default function AccountScreen() {
                   Close
                 </Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.detailsButton,
-                  { backgroundColor: colors.buttonPrimary },
-                ]}
-                onPress={() => {
-                  setDetailsModalVisible(false);
-                  setTimeout(() => {
-                    handleBuyAgain(selectedOrder);
-                  }, 400);
-                }}
-              >
-                <Text style={[styles.detailsButtonText, { color: colors.buttonText }]}>
-                  Order Again
-                </Text>
-              </TouchableOpacity>
+              {/* Show Cancel Order only for unpaid pre-orders (not purchases) */}
+              {!selectedOrder.purchasedAt && selectedOrder.paymentStatus !== "Paid" && selectedOrder.paymentStatus !== "Pending Payment" && (
+                <TouchableOpacity
+                  style={[
+                    styles.detailsButton,
+                    { backgroundColor: "#B91C1C", flex: 1 },
+                  ]}
+                  onPress={() => {
+                    setDetailsModalVisible(false);
+                    setTimeout(() => {
+                      handleCancelOrder(selectedOrder);
+                    }, 400);
+                  }}
+                >
+                  <Text style={[styles.detailsButtonText, { color: "white" }]}>
+                    Cancel Order
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {/* Show Order Again for purchases (completed orders) */}
+              {selectedOrder.purchasedAt && (
+                <TouchableOpacity
+                  style={[
+                    styles.detailsButton,
+                    { backgroundColor: colors.buttonPrimary, flex: 1 },
+                  ]}
+                  onPress={() => {
+                    setDetailsModalVisible(false);
+                    setTimeout(() => {
+                      handleBuyAgain(selectedOrder);
+                    }, 400);
+                  }}
+                >
+                  <Text style={[styles.detailsButtonText, { color: colors.buttonText }]}>
+                    Order Again
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
           <TouchableOpacity
@@ -561,6 +580,46 @@ export default function AccountScreen() {
         type: "error"
       });
     }
+  };
+
+  const handleCancelOrder = (order) => {
+    setCancelOrderConfirmModal({
+      visible: true,
+      title: "Cancel Order",
+      message: `Are you sure you want to cancel order #${order.id.slice(0, 8)}?\n\nThis action cannot be undone.`,
+      options: [
+        {
+          text: "Yes, Cancel Order",
+          onPress: async () => {
+            setCancelOrderConfirmModal(prev => ({ ...prev, visible: false }));
+            try {
+              await deleteOrder(order.id);
+              setToast({
+                visible: true,
+                message: "Order canceled successfully",
+                type: "success",
+              });
+            } catch (error) {
+              console.error("❌ Error canceling order:", error);
+              setAlertModal({
+                visible: true,
+                title: "Error",
+                message: "Failed to cancel order",
+                type: "error"
+              });
+            }
+          },
+          style: "destructive",
+        },
+        {
+          text: "Keep Order",
+          onPress: () => {
+            setCancelOrderConfirmModal(prev => ({ ...prev, visible: false }));
+          },
+          style: "secondary",
+        },
+      ],
+    });
   };
 
   const proceedWithPurchaseOrder = async (purchase, paymentMethod, totalPrice) => {
@@ -667,251 +726,6 @@ export default function AccountScreen() {
       });
     }
   };
-
-  const handleAddToCart = (snack) => {
-    addToCart(snack);
-    setBuyAgainModalVisible(false);
-    setToast({
-      visible: true,
-      message: `${snack.name} added to cart`,
-      type: "success"
-    });
-  };
-
-  const handleOrderNow = (snack) => {
-    setBuyAgainModalVisible(false);
-    setTimeout(() => {
-      setConfirmationModal({
-        visible: true,
-        title: "Payment Method",
-        message: "How would you like to pay for your order?",
-        options: [
-          {
-            text: "💰 Pay at Cashier",
-            onPress: () => {
-              setConfirmationModal(prev => ({ ...prev, visible: false }));
-              proceedWithOrder(snack, "cashier");
-            },
-          },
-          {
-            text: "📱 Emoney",
-            onPress: () => {
-              setConfirmationModal(prev => ({ ...prev, visible: false }));
-              proceedWithOrder(snack, "gcash");
-            },
-          },
-          {
-            text: "Cancel",
-            onPress: () => {
-              setConfirmationModal(prev => ({ ...prev, visible: false }));
-              setTimeout(() => {
-                setBuyAgainModalVisible(true);
-              }, 400);
-            },
-            style: "secondary",
-          },
-        ],
-      });
-    }, 400);
-  };
-
-  const proceedWithOrder = async (snack, paymentMethod) => {
-    try {
-      if (!user || !user.uid) {
-        setAlertModal({
-          visible: true,
-          title: "Error",
-          message: "User not authenticated",
-          type: "error"
-        });
-        return;
-      }
-
-      if (!snack.canteenId) {
-        console.warn("⚠️ Snack missing canteenId:", snack.name);
-        setAlertModal({
-          visible: true,
-          title: "Error",
-          message: "Snack data is incomplete. Please try again.",
-          type: "error"
-        });
-        return;
-      }
-
-      if (snack.canteenId !== selectedCanteen) {
-        console.error("❌ Snack canteen mismatch:", { snackCanteen: snack.canteenId, selectedCanteen });
-        setAlertModal({
-          visible: true,
-          title: "Error",
-          message: "Snack is from a different canteen. Please select the correct canteen.",
-          type: "error"
-        });
-        return;
-      }
-
-      const totalPrice = snack.price * selectedQuantity;
-      console.log("📦 Creating order for snack:", snack.name, "Quantity:", selectedQuantity, "Canteen:", snack.canteenId, "Payment method:", paymentMethod);
-
-      // Emoney minimum ₱100 (PayMongo requirement)
-      if (paymentMethod === "gcash" && totalPrice < 100) {
-        setAlertModal({
-          visible: true,
-          title: "Minimum Amount",
-          message: "Emoney payments require a minimum of ₱100.00. Please increase quantity or pay at the cashier.",
-          type: "warning"
-        });
-        return;
-      }
-
-      const order = await createPreOrder(
-        user.uid,
-        [{ ...snack, quantity: selectedQuantity }],
-        totalPrice,
-        paymentMethod
-      );
-
-      console.log("✅ Order created successfully:", order.id);
-
-      if (paymentMethod === "gcash") {
-        // Emoney payment - show QR
-        const qrPaymentData = await createQRPayment(
-          order.id,
-          totalPrice,
-          `Order ${snack.name} x${selectedQuantity} from ${selectedCanteen}`
-        );
-        setPaymentQrData(qrPaymentData);
-        setShowPaymentQRModal(true);
-        setBuyAgainModalVisible(false);
-      } else {
-        // Cashier payment
-        setBuyAgainModalVisible(false);
-        setAlertModal({
-          visible: true,
-          title: "Order Confirmed",
-          message: `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: 💰 Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
-          type: "success"
-        });
-      }
-    } catch (error) {
-      console.error("❌ Error creating order:", error);
-      setAlertModal({
-        visible: true,
-        title: "Error",
-        message: "Failed to place order",
-        type: "error"
-      });
-    }
-  };
-
-  const renderBuyAgainModal = () => (
-    <Modal
-      animationType="fade"
-      transparent={true}
-      visible={buyAgainModalVisible}
-      onRequestClose={() => setBuyAgainModalVisible(false)}
-    >
-      <View style={styles.modalOverlay}>
-        <View style={[styles.modalContent, { backgroundColor: colors.backgroundSecondary }]}>
-          {selectedSnack && (
-            <>
-              <TouchableOpacity
-                style={styles.closeButton}
-                onPress={() => setBuyAgainModalVisible(false)}
-              >
-                <Text style={{ fontSize: 28, color: colors.text }}>×</Text>
-              </TouchableOpacity>
-
-              <Image
-                source={{ uri: selectedSnack.image }}
-                style={styles.modalSnackImage}
-              />
-
-              <Text style={[styles.modalSnackName, { color: colors.text }]}>
-                {selectedSnack.name}
-              </Text>
-
-              <Text style={[styles.modalSnackPrice, { color: colors.accentGreen }]}>
-                ₱{selectedSnack.price.toFixed(2)}
-              </Text>
-
-              <Text style={[styles.modalSnackDescription, { color: colors.textSecondary }]}>
-                {selectedSnack.description}
-              </Text>
-
-              <View style={styles.infoContainer}>
-                <View style={styles.infoRow}>
-                  <Text style={[styles.infoLabel, { color: colors.text }]}>Category:</Text>
-                  <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
-                    {selectedSnack.category}
-                  </Text>
-                </View>
-
-                <View style={styles.infoRow}>
-                  <Text style={[styles.infoLabel, { color: colors.text }]}>Available:</Text>
-                  <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
-                    {selectedSnack.available ? "Yes" : "No"}
-                  </Text>
-                </View>
-
-                <View style={styles.infoRow}>
-                  <Text style={[styles.infoLabel, { color: colors.text }]}>Stock:</Text>
-                  <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
-                    {selectedSnack.quantity} left
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.quantityContainer}>
-                <Text style={[styles.quantityLabel, { color: colors.text }]}>Quantity:</Text>
-                <View style={styles.quantitySelector}>
-                  <TouchableOpacity
-                    style={[styles.quantityButton, { backgroundColor: colors.borderAccent }]}
-                    onPress={() => setSelectedQuantity(Math.max(1, selectedQuantity - 1))}
-                  >
-                    <Text style={[styles.quantityButtonText, { color: colors.text }]}>−</Text>
-                  </TouchableOpacity>
-                  <Text style={[styles.quantityValue, { color: colors.text }]}>{selectedQuantity}</Text>
-                  <TouchableOpacity
-                    style={[styles.quantityButton, { backgroundColor: colors.borderAccent }]}
-                    onPress={() => setSelectedQuantity(selectedQuantity + 1)}
-                  >
-                    <Text style={[styles.quantityButtonText, { color: colors.text }]}>+</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              <View style={styles.totalPriceContainer}>
-                <Text style={[styles.totalPriceLabel, { color: colors.textSecondary }]}>Total Price:</Text>
-                <Text style={[styles.totalPriceValue, { color: colors.accentGreen }]}>
-                  ₱{(selectedSnack.price * selectedQuantity).toFixed(2)}
-                </Text>
-              </View>
-
-              <View style={styles.modalButtonContainer}>
-                <TouchableOpacity
-                  style={[styles.modalButton, { backgroundColor: colors.buttonPrimary }]}
-                  onPress={() => handleAddToCart(selectedSnack)}
-                >
-                  <Text style={[styles.modalButtonText, { color: colors.buttonText }]}>
-                    Add to Cart
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.modalButton, { backgroundColor: colors.accentGreen }]}
-                  onPress={() => handleOrderNow(selectedSnack)}
-                >
-                  <Text style={[styles.modalButtonText, { color: colors.buttonText }]}>
-                    Order Now
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </>
-          )}
-        </View>
-      </View>
-    </Modal>
-  );
 
   const renderQRModal = () => (
     <Modal
@@ -1464,8 +1278,6 @@ export default function AccountScreen() {
         {activeTab === "analytics" && renderAnalytics()}
         {/* Order Details Modal */}
         {renderOrderDetailsModal()}
-        {/* Buy Again Modal */}
-        {renderBuyAgainModal()}
         {/* QR Code Modal */}
         {renderQRModal()}
       </View>
