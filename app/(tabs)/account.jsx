@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   View,
   Text,
@@ -12,6 +12,8 @@ import {
   FlatList,
   Dimensions,
 } from "react-native";
+import { useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 import LineChart from "react-native-chart-kit/dist/line-chart/LineChart";
 import QRCode from "react-native-qrcode-svg";
 import { AuthContext } from "@/context/AuthContext";
@@ -25,10 +27,13 @@ import Toast from "@/components/Toast";
 import ConfirmationModal from "@/components/ConfirmationModal";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import { useFontSize } from "@/context/FontSizeContext";
+import { scaleStyles } from "@/utils/fontScale";
 
 export default function AccountScreen() {
   const { user, logout } = React.useContext(AuthContext);
   const { selectedCanteen, addToCart } = React.useContext(CartContext);
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState("preorder");
   const [orders, setOrders] = useState([]);
   const [purchases, setPurchases] = useState([]);
@@ -47,6 +52,8 @@ export default function AccountScreen() {
   const [cancelOrderConfirmModal, setCancelOrderConfirmModal] = useState({ visible: false, title: "", message: "", options: [] });
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
+  const { fontScale } = useFontSize();
+  const styles = useMemo(() => scaleStyles(baseStyles, fontScale), [fontScale]);
 
   // Real-time subscriptions for orders and purchases
   useEffect(() => {
@@ -386,7 +393,7 @@ export default function AccountScreen() {
                 </Text>
                 {selectedOrder.items && selectedOrder.items.length > 0 ? (
                   selectedOrder.items.map((item, index) => (
-                    <View key={index} style={styles.detailsItemRow}>
+                    <View key={index} style={[styles.detailsItemRow, { backgroundColor: colorScheme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)' }]}>
                       <View style={styles.detailsItemInfo}>
                         <Text style={[styles.detailsItemName, { color: colors.text }]}>
                           {item.name}
@@ -411,7 +418,7 @@ export default function AccountScreen() {
                     </View>
                   ))
                 ) : (
-                  <View style={styles.detailsItemRow}>
+                  <View style={[styles.detailsItemRow, { backgroundColor: colorScheme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)' }]}>
                     <View style={styles.detailsItemInfo}>
                       <Text style={[styles.detailsItemName, { color: colors.text }]}>
                         {selectedOrder.snackName || "Item"}
@@ -469,7 +476,7 @@ export default function AccountScreen() {
             </ScrollView>
 
             {/* Action Buttons */}
-            <View style={styles.detailsButtonContainer}>
+            <View style={[styles.detailsButtonContainer, { borderTopColor: colors.divider }]}>
               {/* Cancel Order button - show for all unpaid/unpurchased orders */}
               {!selectedOrder.purchasedAt && selectedOrder.paymentStatus !== "Paid" && (
                 <TouchableOpacity
@@ -945,7 +952,7 @@ export default function AccountScreen() {
                 />
               </View>
 
-              <View style={styles.qrOrderDetails}>
+              <View style={[styles.qrOrderDetails, { borderColor: colors.divider }]}>
                 <Text style={[styles.qrOrderId, { color: colors.text }]}>
                   Order #{selectedOrderForQR.id.slice(0, 8)}
                 </Text>
@@ -1113,7 +1120,7 @@ export default function AccountScreen() {
               </Text>
               <View style={styles.buttonRow}>
                 <TouchableOpacity
-                  style={[styles.qrcodeButton, { backgroundColor: "#d0e8d0", flex: 1 }]}
+                  style={[styles.qrcodeButton, { backgroundColor: colors.softHighlight, flex: 1 }]}
                   onPress={() => {
                     setSelectedOrderForQR(order);
                     setQrModalVisible(true);
@@ -1403,8 +1410,8 @@ export default function AccountScreen() {
             <Text style={[styles.profileSubtext, { color: colors.textSecondary }]}>Student #: {userProfile.studentNumber}</Text>
           )}
         </View>
-        <TouchableOpacity style={[styles.logoutButton, { backgroundColor: colors.accentGreen }]} onPress={handleLogout}>
-          <Text style={[styles.logoutText, { color: colors.buttonText }]}>Logout</Text>
+        <TouchableOpacity style={styles.settingsButton} onPress={() => router.push('/settings')}>
+          <Ionicons name="settings-outline" size={24} color={colors.accentGreen} />
         </TouchableOpacity>
       </View>
 
@@ -1514,7 +1521,7 @@ export default function AccountScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
   },
@@ -1536,15 +1543,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 4,
   },
-  logoutButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 15,
-    borderRadius: 5,
+  settingsButton: {
+    padding: 8,
     marginLeft: 10,
-  },
-  logoutText: {
-    fontWeight: "bold",
-    fontSize: 14,
   },
   tabContainer: {
     flexDirection: "row",
@@ -1696,7 +1697,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: "#E8E8E8",
+    borderColor: "transparent",
   },
   qrOrderId: {
     fontSize: 18,
@@ -2007,7 +2008,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 10,
     borderRadius: 8,
-    backgroundColor: "rgba(0, 0, 0, 0.02)",
   },
   detailsItemInfo: {
     flex: 1,
@@ -2057,7 +2057,7 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 15,
     borderTopWidth: 1,
-    borderTopColor: "#CCCCCC",
+    borderTopColor: "transparent",
   },
   detailsButton: {
     flex: 1,
@@ -2124,7 +2124,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: "#CCCCCC",
+    borderColor: "transparent",
   },
   infoRow: {
     flexDirection: "row",
@@ -2143,7 +2143,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: "#CCCCCC",
+    borderColor: "transparent",
   },
   quantityLabel: {
     fontSize: 13,
@@ -2180,7 +2180,7 @@ const styles = StyleSheet.create({
     marginVertical: 8,
     paddingVertical: 6,
     borderTopWidth: 1,
-    borderColor: "#CCCCCC",
+    borderColor: "transparent",
   },
   totalPriceLabel: {
     fontSize: 13,

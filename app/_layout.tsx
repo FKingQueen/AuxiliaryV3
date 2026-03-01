@@ -9,6 +9,8 @@ import { useRouter } from 'expo-router';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { AuthProvider, AuthContext } from '@/context/AuthContext';
 import { CartProvider } from '@/context/CartContext';
+import { ThemePreferenceProvider } from '@/context/ThemePreferenceContext';
+import { FontSizeProvider } from '@/context/FontSizeContext';
 import {
   requestLocalNotificationPermission,
   setupOrderStatusListener,
@@ -85,21 +87,32 @@ function RootLayoutNav() {
       <Stack.Screen name="auth" />
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
     </Stack>
   );
 }
 
-export default function RootLayout() {
+function InnerLayout() {
   const colorScheme = useColorScheme();
 
   return (
-    <AuthProvider>
-      <CartProvider>
-        <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-          <RootLayoutNav />
-          <StatusBar style="auto" />
-        </ThemeProvider>
-      </CartProvider>
-    </AuthProvider>
+    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+      <RootLayoutNav />
+      <StatusBar style="auto" />
+    </ThemeProvider>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <ThemePreferenceProvider>
+      <FontSizeProvider>
+        <AuthProvider>
+          <CartProvider>
+            <InnerLayout />
+          </CartProvider>
+        </AuthProvider>
+      </FontSizeProvider>
+    </ThemePreferenceProvider>
   );
 }

@@ -21,6 +21,8 @@ import { CartContext } from "@/context/CartContext";
 import { AuthContext } from "@/context/AuthContext";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import { useFontSize } from "@/context/FontSizeContext";
+import { scaleStyles } from "@/utils/fontScale";
 
 interface Snack {
   id: string;
@@ -55,6 +57,8 @@ export default function HomeScreen() {
   const { user } = React.useContext(AuthContext);
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
+  const { fontScale } = useFontSize();
+  const styles = useMemo(() => scaleStyles(baseStyles, fontScale), [fontScale]);
 
   // Real-time listener for snacks - auto-updates when cashier changes availability
   useEffect(() => {
@@ -311,7 +315,7 @@ export default function HomeScreen() {
                 {selectedSnack.description}
               </Text>
 
-              <View style={styles.infoContainer}>
+              <View style={[styles.infoContainer, { borderColor: colors.divider }]}>
                 <View style={styles.infoRow}>
                   <Text style={[styles.infoLabel, { color: colors.text }]}>Category:</Text>
                   <Text style={[styles.infoValue, { color: colors.textSecondary }]}>
@@ -334,7 +338,7 @@ export default function HomeScreen() {
                 </View>
               </View>
 
-              <View style={styles.quantityContainer}>
+              <View style={[styles.quantityContainer, { borderColor: colors.divider }]}>
                 <Text style={[styles.quantityLabel, { color: colors.text }]}>Quantity:</Text>
                 <View style={styles.quantitySelector}>
                   <TouchableOpacity
@@ -353,7 +357,7 @@ export default function HomeScreen() {
                 </View>
               </View>
 
-              <View style={styles.totalPriceContainer}>
+              <View style={[styles.totalPriceContainer, { borderColor: colors.divider }]}>
                 <Text style={[styles.totalPriceLabel, { color: colors.textSecondary }]}>Total Price:</Text>
                 <Text style={[styles.totalPriceValue, { color: colors.accentGreen }]}>
                   ₱{(selectedSnack.price * selectedQuantity).toFixed(2)}
@@ -611,7 +615,7 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
   },
@@ -835,7 +839,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: "#CCCCCC",
+    borderColor: "transparent",
   },
   infoRow: {
     flexDirection: "row",
@@ -854,7 +858,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: "#CCCCCC",
+    borderColor: "transparent",
   },
   quantityLabel: {
     fontSize: 13,
@@ -891,7 +895,7 @@ const styles = StyleSheet.create({
     marginVertical: 8,
     paddingVertical: 6,
     borderTopWidth: 1,
-    borderColor: "#CCCCCC",
+    borderColor: "transparent",
   },
   totalPriceLabel: {
     fontSize: 13,

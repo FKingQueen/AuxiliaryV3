@@ -16,6 +16,8 @@ import AlertModal from "@/components/AlertModal";
 import Toast from "@/components/Toast";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import { useFontSize } from "@/context/FontSizeContext";
+import { scaleStyles } from "@/utils/fontScale";
 
 export default function CartScreen() {
   const { cartItems, removeFromCart, updateQuantity, selectedCanteen, toggleItemSelection, setCartItems } =
@@ -29,6 +31,8 @@ export default function CartScreen() {
   const [toast, setToast] = useState({ visible: false, message: "", type: "success" });
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
+  const { fontScale } = useFontSize();
+  const styles = useMemo(() => scaleStyles(baseStyles, fontScale), [fontScale]);
 
   // Helper function to get date label
   const getDateLabel = (dateString) => {
@@ -330,7 +334,7 @@ export default function CartScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
   },

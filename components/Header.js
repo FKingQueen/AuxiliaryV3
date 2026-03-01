@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useMemo } from "react";
 import {
     View,
     Text,
@@ -19,6 +19,8 @@ import { CartContext } from "@/context/CartContext";
 import { AuthContext } from "@/context/AuthContext";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import { useFontSize } from "@/context/FontSizeContext";
+import { scaleStyles } from "@/utils/fontScale";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -37,6 +39,8 @@ export default function Header() {
     const { user, updateUser } = React.useContext(AuthContext);
     const colorScheme = useColorScheme();
     const colors = Colors[colorScheme ?? 'light'];
+    const { fontScale } = useFontSize();
+    const styles = useMemo(() => scaleStyles(baseStyles, fontScale), [fontScale]);
     const [permission, requestPermission] = useCameraPermissions();
 
     // Static canteen data
@@ -202,7 +206,7 @@ export default function Header() {
     );
 
     return (
-        <View style={[styles.headerContainer, { backgroundColor: "#FFFFFF" }]}>
+        <View style={[styles.headerContainer, { backgroundColor: colors.background, borderBottomColor: colors.divider }]}>
             <TouchableOpacity
                 style={[styles.headerButton, { backgroundColor: colors.buttonPrimaryPressed }]}
                 onPress={handleBarcodeScan}
@@ -240,7 +244,7 @@ export default function Header() {
                             </TouchableOpacity>
                         </View>
 
-                        <View style={styles.divider} />
+                        <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
                         <FlatList
                             data={canteens}
@@ -342,7 +346,7 @@ export default function Header() {
                                     {scannedSnack.description}
                                 </Text>
 
-                                <View style={styles.snackInfoContainer}>
+                                <View style={[styles.snackInfoContainer, { borderColor: colors.divider }]}>
                                     <View style={styles.snackInfoRow}>
                                         <Text style={[styles.snackInfoLabel, { color: colors.text }]}>Category:</Text>
                                         <Text style={[styles.snackInfoValue, { color: colors.textSecondary }]}>
@@ -364,7 +368,7 @@ export default function Header() {
                                 </View>
 
                                 {/* Quantity selector */}
-                                <View style={styles.snackQuantityContainer}>
+                                <View style={[styles.snackQuantityContainer, { borderColor: colors.divider }]}>
                                     <Text style={[styles.snackQuantityLabel, { color: colors.text }]}>Quantity:</Text>
                                     <View style={styles.snackQuantitySelector}>
                                         <TouchableOpacity
@@ -383,7 +387,7 @@ export default function Header() {
                                     </View>
                                 </View>
 
-                                <View style={styles.snackTotalContainer}>
+                                <View style={[styles.snackTotalContainer, { borderColor: colors.divider }]}>
                                     <Text style={[styles.snackTotalLabel, { color: colors.textSecondary }]}>Total Price:</Text>
                                     <Text style={[styles.snackTotalValue, { color: colors.accentGreen }]}>
                                         ₱{(scannedSnack.price * selectedQuantity).toFixed(2)}
@@ -432,7 +436,7 @@ export default function Header() {
     );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
     headerContainer: {
         flexDirection: "row",
         paddingVertical: 12,
@@ -441,7 +445,7 @@ const styles = StyleSheet.create({
         alignItems: "center",
         gap: 10,
         borderBottomWidth: 2,
-        borderBottomColor: "#A9A9A9",
+        borderBottomColor: "transparent",
     },
     headerButton: {
         width: "25%",
@@ -511,7 +515,6 @@ const styles = StyleSheet.create({
     },
     divider: {
         height: 1,
-        backgroundColor: "#E8E8E8",
         marginBottom: 16,
     },
     canteensListContainer: {
@@ -696,7 +699,7 @@ const styles = StyleSheet.create({
         paddingVertical: 8,
         borderTopWidth: 1,
         borderBottomWidth: 1,
-        borderColor: "#CCCCCC",
+        borderColor: "transparent",
     },
     snackInfoRow: {
         flexDirection: "row",
@@ -715,7 +718,7 @@ const styles = StyleSheet.create({
         paddingVertical: 8,
         borderTopWidth: 1,
         borderBottomWidth: 1,
-        borderColor: "#CCCCCC",
+        borderColor: "transparent",
     },
     snackQuantityLabel: {
         fontSize: 13,
@@ -752,7 +755,7 @@ const styles = StyleSheet.create({
         marginVertical: 8,
         paddingVertical: 6,
         borderTopWidth: 1,
-        borderColor: "#CCCCCC",
+        borderColor: "transparent",
     },
     snackTotalLabel: {
         fontSize: 13,
