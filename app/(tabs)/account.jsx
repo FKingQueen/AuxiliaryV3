@@ -17,7 +17,7 @@ import QRCode from "react-native-qrcode-svg";
 import { AuthContext } from "@/context/AuthContext";
 import { CartContext } from "@/context/CartContext";
 // logoutUser moved to AuthContext as logout()
-import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, createPreOrder, getSnacksByCanteen, deleteOrder } from "@/services/firestoreService";
+import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, createPreOrder, getSnacksByCanteen, deleteOrder, markOrderAsPaid, updateOrderPaymentMethod } from "@/services/firestoreService";
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
 import AlertModal from "@/components/AlertModal";
@@ -470,19 +470,8 @@ export default function AccountScreen() {
 
             {/* Action Buttons */}
             <View style={styles.detailsButtonContainer}>
-              <TouchableOpacity
-                style={[
-                  styles.detailsButton,
-                  { backgroundColor: colors.textSecondary, flex: 1 },
-                ]}
-                onPress={() => setDetailsModalVisible(false)}
-              >
-                <Text style={[styles.detailsButtonText, { color: colors.buttonText }]}>
-                  Close
-                </Text>
-              </TouchableOpacity>
-              {/* Show Cancel Order only for unpaid pre-orders (not purchases) */}
-              {!selectedOrder.purchasedAt && selectedOrder.paymentStatus !== "Paid" && selectedOrder.paymentStatus !== "Pending Payment" && (
+              {/* Cancel Order button - show for all unpaid/unpurchased orders */}
+              {!selectedOrder.purchasedAt && selectedOrder.paymentStatus !== "Paid" && (
                 <TouchableOpacity
                   style={[
                     styles.detailsButton,
@@ -497,6 +486,38 @@ export default function AccountScreen() {
                 >
                   <Text style={[styles.detailsButtonText, { color: "white" }]}>
                     Cancel Order
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {/* Pay Now button - for Pending Payment orders (Emoney) */}
+              {!selectedOrder.purchasedAt && selectedOrder.paymentStatus === "Pending Payment" && (
+                <TouchableOpacity
+                  style={[
+                    styles.detailsButton,
+                    { backgroundColor: colors.accentGreen, flex: 1 },
+                  ]}
+                  onPress={() => {
+                    handleProceedWithPayment(selectedOrder);
+                  }}
+                >
+                  <Text style={[styles.detailsButtonText, { color: "white" }]} numberOfLines={1} adjustsFontSizeToFit>
+                    💳 Pay Now
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {/* Switch Payment button - for To Be Paid orders (Cashier) */}
+              {!selectedOrder.purchasedAt && (selectedOrder.paymentStatus === "To Be Paid" || (!selectedOrder.paymentStatus)) && (
+                <TouchableOpacity
+                  style={[
+                    styles.detailsButton,
+                    { backgroundColor: "#f59e0b", flex: 1 },
+                  ]}
+                  onPress={() => {
+                    handleChangePayment(selectedOrder);
+                  }}
+                >
+                  <Text style={[styles.detailsButtonText, { color: "white" }]} numberOfLines={1} adjustsFontSizeToFit>
+                    🔄 Switch Payment
                   </Text>
                 </TouchableOpacity>
               )}
@@ -620,6 +641,166 @@ export default function AccountScreen() {
         },
       ],
     });
+  };
+
+  const handleChangePayment = (order) => {
+    // Calculate total price
+    const totalPrice = order.items && order.items.length > 0
+      ? order.items.reduce((sum, item) => sum + (item.price * item.quantity), 0)
+      : order.totalPrice;
+
+    // Close the details modal first (iOS doesn't support stacked modals)
+    setDetailsModalVisible(false);
+
+    setTimeout(() => {
+      setConfirmationModal({
+        visible: true,
+        title: "Switch Payment",
+        message: `Current: 💰 Pay at Cashier\n\nSwitch to a different payment method?`,
+        options: [
+          {
+            text: "📱 Switch to Emoney",
+            onPress: async () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              // Emoney minimum ₱100 (PayMongo requirement)
+              if (totalPrice < 100) {
+                setAlertModal({
+                  visible: true,
+                  title: "Minimum Amount",
+                  message: "Emoney payments require a minimum of ₱100.00.",
+                  type: "warning"
+                });
+                return;
+              }
+              try {
+                // Update payment method in Firestore
+                await updateOrderPaymentMethod(order.id, "gcash", "Pending Payment");
+                // Create QR payment
+                const itemsText = order.items.map(item => `${item.name} x${item.quantity}`).join(", ");
+                const qrPaymentData = await createQRPayment(
+                  order.id,
+                  totalPrice,
+                  `Payment for: ${itemsText}`
+                );
+                setPaymentQrData(qrPaymentData);
+                setShowPaymentQRModal(true);
+              } catch (error) {
+                console.error("❌ Error switching payment:", error);
+                setAlertModal({
+                  visible: true,
+                  title: "Error",
+                  message: "Failed to switch payment method: " + (error.message || "Unknown error"),
+                  type: "error"
+                });
+              }
+            },
+          },
+          {
+            text: "Cancel",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+            },
+            style: "secondary",
+          },
+        ],
+      });
+    }, 400);
+  };
+
+  const handleProceedWithPayment = (order) => {
+    // Calculate total price
+    const totalPrice = order.items && order.items.length > 0
+      ? order.items.reduce((sum, item) => sum + (item.price * item.quantity), 0)
+      : order.totalPrice;
+
+    // Close the details modal first (iOS doesn't support stacked modals)
+    setDetailsModalVisible(false);
+
+    setTimeout(() => {
+      setConfirmationModal({
+        visible: true,
+        title: "Complete Payment",
+        message: "How would you like to pay for this order?",
+        options: [
+          {
+            text: "💰 Pay at Cashier",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              proceedWithPendingPayment(order, "cashier", totalPrice);
+            },
+          },
+          {
+            text: "📱 Emoney",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              proceedWithPendingPayment(order, "gcash", totalPrice);
+            },
+          },
+          {
+            text: "Cancel",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+            },
+            style: "secondary",
+          },
+        ],
+      });
+    }, 400);
+  };
+
+  const proceedWithPendingPayment = async (order, paymentMethod, totalPrice) => {
+    try {
+      if (!user || !user.uid) {
+        setAlertModal({
+          visible: true,
+          title: "Error",
+          message: "User not authenticated",
+          type: "error"
+        });
+        return;
+      }
+
+      // Emoney minimum ₱100 (PayMongo requirement)
+      if (paymentMethod === "gcash" && totalPrice < 100) {
+        setAlertModal({
+          visible: true,
+          title: "Minimum Amount",
+          message: "Emoney payments require a minimum of ₱100.00. Please pay at the cashier instead.",
+          type: "warning"
+        });
+        return;
+      }
+
+      const itemsText = order.items.map(item => `${item.name} x${item.quantity}`).join(", ");
+
+      if (paymentMethod === "gcash") {
+        // Emoney payment - show QR
+        const qrPaymentData = await createQRPayment(
+          order.id,
+          totalPrice,
+          `Payment for order: ${itemsText}`
+        );
+        setPaymentQrData(qrPaymentData);
+        setShowPaymentQRModal(true);
+      } else {
+        // Cashier payment - mark as paid
+        await markOrderAsPaid(order.id);
+        setAlertModal({
+          visible: true,
+          title: "Payment Recorded",
+          message: `Payment for order #${order.id.slice(0, 8)} has been marked as complete.\n\nItems: ${itemsText}\nTotal: ₱${totalPrice.toFixed(2)}\n\nYour order will be prepared shortly.`,
+          type: "success"
+        });
+      }
+    } catch (error) {
+      console.error("❌ Error processing payment:", error);
+      setAlertModal({
+        visible: true,
+        title: "Error",
+        message: "Failed to process payment: " + (error.message || "Unknown error"),
+        type: "error"
+      });
+    }
   };
 
   const proceedWithPurchaseOrder = async (purchase, paymentMethod, totalPrice) => {
@@ -757,7 +938,7 @@ export default function AccountScreen() {
 
               <View style={styles.qrCodeContainer}>
                 <QRCode
-                  value={`MMSU_ORDER:${selectedOrderForQR.id}`}
+                  value={`MMSU_ORDER: ${selectedOrderForQR.id}`}
                   size={250}
                   backgroundColor="white"
                   color="black"
@@ -985,7 +1166,7 @@ export default function AccountScreen() {
         // Individual item purchase with top-level canteenId
         const match = purchase.canteenId === currentCanteen;
         if (!match) {
-          console.log(`?? Purchase ${purchase.id.slice(0, 8)}: canteen='${purchase.canteenId}' vs selected='${currentCanteen}' MISMATCH`);
+          console.log(`?? Purchase ${purchase.id.slice(0, 8)}: canteen = '${purchase.canteenId}' vs selected = '${currentCanteen}' MISMATCH`);
         }
         return match;
       }
@@ -1881,12 +2062,15 @@ const styles = StyleSheet.create({
   detailsButton: {
     flex: 1,
     paddingVertical: 12,
+    paddingHorizontal: 8,
     borderRadius: 8,
     alignItems: "center",
+    justifyContent: "center",
   },
   detailsButtonText: {
     fontWeight: "bold",
-    fontSize: 14,
+    fontSize: 13,
+    textAlign: "center",
   },
   // Buy Again Modal Styles
   modalOverlay: {

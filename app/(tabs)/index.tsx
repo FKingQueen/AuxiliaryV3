@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   View,
   Text,
@@ -6,13 +6,12 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   Modal,
   Image,
   TextInput,
   ScrollView,
 } from "react-native";
-import { getSnacksByCanteen, createPreOrder } from "@/services/firestoreService";
+import { subscribeToSnacksByCanteen, createPreOrder } from "@/services/firestoreService";
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
 import AlertModal from "@/components/AlertModal";
@@ -57,20 +56,26 @@ export default function HomeScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
 
-  const fetchSnacks = useCallback(async () => {
-    try {
-      setLoading(true);
-      console.log("🔄 Fetching snacks for canteen:", selectedCanteen);
-      const snacksData = await getSnacksByCanteen(selectedCanteen);
-      console.log("✅ Fetched", snacksData.length, "snacks from", selectedCanteen);
+  // Real-time listener for snacks - auto-updates when cashier changes availability
+  useEffect(() => {
+    if (!selectedCanteen) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    console.log("🔔 Setting up real-time snack listener for:", selectedCanteen);
+
+    const unsubscribe = subscribeToSnacksByCanteen(selectedCanteen, (snacksData: Snack[]) => {
       setAllSnacks(snacksData);
       setSnacks(snacksData);
-    } catch (_error) {
-      console.error("❌ Error fetching snacks:", _error);
-      Alert.alert("Error", "Failed to fetch snacks");
-    } finally {
       setLoading(false);
-    }
+    });
+
+    return () => {
+      console.log("🔔 Cleaning up snack listener for:", selectedCanteen);
+      unsubscribe();
+    };
   }, [selectedCanteen]);
 
   // Get unique categories
@@ -104,15 +109,7 @@ export default function HomeScreen() {
     setSnacks(filtered);
   }, [searchText, selectedCategory, priceRange, allSnacks]);
 
-  useEffect(() => {
-    console.log("🏪 Canteen changed to:", selectedCanteen);
-    if (selectedCanteen) {
-      fetchSnacks();
-    } else {
-      console.log("⚠️ No canteen selected, skipping fetch");
-      setLoading(false);
-    }
-  }, [selectedCanteen, fetchSnacks]);
+
 
   const resetFilters = () => {
     setSearchText("");

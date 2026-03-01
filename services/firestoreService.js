@@ -12,6 +12,7 @@ import {
     where,
     orderBy,
     onSnapshot,
+    increment,
 } from "firebase/firestore";
 import { app } from "./authService";
 
@@ -27,13 +28,36 @@ export const getSnacksByCanteen = async (canteenId) => {
         const querySnapshot = await getDocs(snacksRef);
         const snacks = [];
         querySnapshot.forEach((doc) => {
-            snacks.push({ id: doc.id, canteenId: canteenId, ...doc.data() });
+            const data = doc.data();
+            // Only include available snacks (default to true if field is missing)
+            if (data.available !== false) {
+                snacks.push({ id: doc.id, canteenId: canteenId, ...data });
+            }
         });
-        console.log("✅ Fetched", snacks.length, "snacks from", canteenId);
+        console.log("✅ Fetched", snacks.length, "available snacks from", canteenId);
         return snacks;
     } catch (error) {
         throw error;
     }
+};
+
+// Real-time listener for snacks by canteen (auto-updates when cashier changes availability)
+export const subscribeToSnacksByCanteen = (canteenId, callback) => {
+    const snacksRef = collection(db, "canteens", canteenId, "snacks");
+    const unsubscribe = onSnapshot(snacksRef, (snapshot) => {
+        const snacks = [];
+        snapshot.forEach((doc) => {
+            const data = doc.data();
+            if (data.available !== false) {
+                snacks.push({ id: doc.id, canteenId: canteenId, ...data });
+            }
+        });
+        console.log("🔔 Real-time: received", snacks.length, "available snacks from", canteenId);
+        callback(snacks);
+    }, (error) => {
+        console.error("❌ Error in snacks listener:", error);
+    });
+    return unsubscribe;
 };
 
 export const getSnackById = async (snackId, canteenId) => {
@@ -184,6 +208,119 @@ export const updateOrderStatus = async (orderId, status, paymentStatus) => {
         const orderRef = doc(db, "orders", orderId);
         await updateDoc(orderRef, { status, paymentStatus });
     } catch (error) {
+        throw error;
+    }
+};
+
+export const updateOrderPaymentMethod = async (orderId, paymentMethod, paymentStatus) => {
+    try {
+        const orderRef = doc(db, "orders", orderId);
+        await updateDoc(orderRef, { paymentMethod, paymentStatus });
+        console.log("✅ Order payment method updated:", orderId, paymentMethod, paymentStatus);
+    } catch (error) {
+        console.error("❌ Error updating payment method:", error);
+        throw error;
+    }
+};
+
+// Reduce stock for order items and auto-disable if out of stock
+const reduceStockForOrder = async (items) => {
+    try {
+        for (const item of items) {
+            if (!item.id || !item.canteenId) {
+                console.warn("⚠️ Skipping stock reduction - missing id or canteenId:", item.name);
+                continue;
+            }
+
+            try {
+                const snackRef = doc(db, "canteens", item.canteenId, "snacks", item.id);
+
+                // Check if snack document exists first
+                const snackCheck = await getDoc(snackRef);
+                if (!snackCheck.exists()) {
+                    console.warn(`⚠️ Snack doc not found for ${item.name} (id: ${item.id}, canteen: ${item.canteenId}) - skipping`);
+                    continue;
+                }
+
+                const currentData = snackCheck.data();
+                const currentQty = typeof currentData.quantity === 'number' ? currentData.quantity : 0;
+                const newQty = Math.max(0, currentQty - item.quantity);
+
+                // Update quantity directly (safer than increment for non-numeric fields)
+                const updatePayload = {
+                    quantity: newQty,
+                    updatedAt: new Date().toISOString(),
+                };
+
+                if (newQty <= 0) {
+                    updatePayload.available = false;
+                    console.log(`📦 ${item.name} is now out of stock - marking unavailable`);
+                } else {
+                    console.log(`📦 ${item.name}: stock ${currentQty} -> ${newQty}`);
+                }
+
+                await updateDoc(snackRef, updatePayload);
+            } catch (itemError) {
+                console.error(`❌ Error reducing stock for ${item.name}:`, itemError);
+                // Continue with other items
+            }
+        }
+        console.log("✅ Stock reduction complete");
+    } catch (error) {
+        console.error("❌ Error reducing stock:", error);
+        // Don't throw - stock failure shouldn't block payment
+    }
+};
+
+// Mark order as paid, create purchase records, and reduce stock
+export const markOrderAsPaid = async (orderId) => {
+    try {
+        const orderRef = doc(db, "orders", orderId);
+
+        // Get order details
+        const orderSnapshot = await getDoc(orderRef);
+        if (!orderSnapshot.exists()) {
+            throw new Error("Order not found");
+        }
+
+        const orderData = orderSnapshot.data();
+
+        // Update order status to Paid
+        const updateData = {
+            paymentStatus: "Paid",
+            updatedAt: new Date().toISOString(),
+        };
+
+        // For cashier payments, also mark as Picked Up
+        if (orderData.paymentMethod === "cashier") {
+            updateData.status = "Picked Up";
+        }
+
+        await updateDoc(orderRef, updateData);
+
+        // Create purchase records for each item
+        if (orderData.items && Array.isArray(orderData.items)) {
+            const purchasePromises = orderData.items.map(item =>
+                addDoc(collection(db, "purchases"), {
+                    userId: orderData.userId,
+                    snackId: item.id || item.name || "unknown",
+                    snackName: item.name,
+                    quantity: item.quantity,
+                    price: item.price,
+                    totalPrice: item.price * item.quantity,
+                    canteenId: item.canteenId || "UNKNOWN",
+                    orderId: orderId,
+                    purchasedAt: new Date().toISOString(),
+                })
+            );
+            await Promise.all(purchasePromises);
+            console.log("✅ Created", orderData.items.length, "purchase records for order:", orderId);
+
+            // Reduce stock for each item
+            await reduceStockForOrder(orderData.items);
+        }
+    } catch (error) {
+        console.error("❌ Error marking order as paid:", error);
         throw error;
     }
 };
