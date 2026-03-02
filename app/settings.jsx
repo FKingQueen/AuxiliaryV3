@@ -25,6 +25,7 @@ import { auth } from "@/services/authService";
 import { AuthContext } from "@/context/AuthContext";
 import { CartContext } from "@/context/CartContext";
 import { getUserProfile, updateUserProfile } from "@/services/firestoreService";
+import AlertModal from "@/components/AlertModal";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useThemePreference } from "@/context/ThemePreferenceContext";
@@ -82,6 +83,9 @@ export default function SettingsScreen() {
     const [confirmPassword, setConfirmPassword] = useState("");
     const [changingPassword, setChangingPassword] = useState(false);
 
+    // Alert modal state
+    const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" });
+
 
 
     useEffect(() => {
@@ -115,7 +119,7 @@ export default function SettingsScreen() {
     const pickImage = async () => {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== "granted") {
-            Alert.alert("Permission Required", "Camera roll permission is needed to select a profile photo.");
+            setAlertModal({ visible: true, title: "Permission Required", message: "Camera roll permission is needed to select a profile photo.", type: "warning" });
             return;
         }
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -134,7 +138,7 @@ export default function SettingsScreen() {
     // ─── Save Profile ───
     const handleSaveProfile = async () => {
         if (!editName.trim()) {
-            Alert.alert("Validation", "Name cannot be empty.");
+            setAlertModal({ visible: true, title: "Validation", message: "Name cannot be empty.", type: "warning" });
             return;
         }
         try {
@@ -149,10 +153,10 @@ export default function SettingsScreen() {
                 studentNumber: editStudentNumber.trim(),
             }));
             setEditProfileVisible(false);
-            Alert.alert("Success", "Profile updated successfully.");
+            setAlertModal({ visible: true, title: "Success", message: "Profile updated successfully.", type: "success" });
         } catch (error) {
             console.error("Error saving profile:", error);
-            Alert.alert("Error", "Failed to update profile. Please try again.");
+            setAlertModal({ visible: true, title: "Error", message: "Failed to update profile. Please try again.", type: "error" });
         } finally {
             setSaving(false);
         }
@@ -161,15 +165,15 @@ export default function SettingsScreen() {
     // ─── Change Password ───
     const handleChangePassword = async () => {
         if (!currentPassword || !newPassword || !confirmPassword) {
-            Alert.alert("Validation", "Please fill in all password fields.");
+            setAlertModal({ visible: true, title: "Validation", message: "Please fill in all password fields.", type: "warning" });
             return;
         }
         if (newPassword.length < 6) {
-            Alert.alert("Validation", "New password must be at least 6 characters.");
+            setAlertModal({ visible: true, title: "Validation", message: "New password must be at least 6 characters.", type: "warning" });
             return;
         }
         if (newPassword !== confirmPassword) {
-            Alert.alert("Validation", "New passwords do not match.");
+            setAlertModal({ visible: true, title: "Validation", message: "New passwords do not match.", type: "warning" });
             return;
         }
         try {
@@ -181,15 +185,15 @@ export default function SettingsScreen() {
             setCurrentPassword("");
             setNewPassword("");
             setConfirmPassword("");
-            Alert.alert("Success", "Password changed successfully.");
+            setAlertModal({ visible: true, title: "Success", message: "Password changed successfully.", type: "success" });
         } catch (error) {
             console.error("Error changing password:", error);
             if (error.code === "auth/wrong-password" || error.code === "auth/invalid-credential") {
-                Alert.alert("Error", "Current password is incorrect.");
+                setAlertModal({ visible: true, title: "Error", message: "Current password is incorrect.", type: "error" });
             } else if (error.code === "auth/requires-recent-login") {
-                Alert.alert("Error", "Please log out and log back in before changing your password.");
+                setAlertModal({ visible: true, title: "Error", message: "Please log out and log back in before changing your password.", type: "error" });
             } else {
-                Alert.alert("Error", "Failed to change password. Please try again.");
+                setAlertModal({ visible: true, title: "Error", message: "Failed to change password. Please try again.", type: "error" });
             }
         } finally {
             setChangingPassword(false);
@@ -571,6 +575,16 @@ export default function SettingsScreen() {
                     </View>
                 </View>
             )}
+
+            {/* Alert Modal */}
+            <AlertModal
+                visible={alertModal.visible}
+                title={alertModal.title}
+                message={alertModal.message}
+                type={alertModal.type}
+                onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+                colors={colors}
+            />
 
         </View>
     );

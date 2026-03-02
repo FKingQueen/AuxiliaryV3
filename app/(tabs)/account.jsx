@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   View,
   Text,
@@ -12,8 +12,9 @@ import {
   FlatList,
   Dimensions,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import LineChart from "react-native-chart-kit/dist/line-chart/LineChart";
 import QRCode from "react-native-qrcode-svg";
 import { AuthContext } from "@/context/AuthContext";
@@ -29,6 +30,8 @@ import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useFontSize } from "@/context/FontSizeContext";
 import { scaleStyles } from "@/utils/fontScale";
+
+const PROFILE_IMAGE_KEY = "@profile_image_uri";
 
 export default function AccountScreen() {
   const { user, logout } = React.useContext(AuthContext);
@@ -49,6 +52,7 @@ export default function AccountScreen() {
   const [confirmationModal, setConfirmationModal] = useState({ visible: false, title: "", message: "", options: [] });
   const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" });
   const [toast, setToast] = useState({ visible: false, message: "", type: "success" });
+  const [profileImage, setProfileImage] = useState(null);
   const [cancelOrderConfirmModal, setCancelOrderConfirmModal] = useState({ visible: false, title: "", message: "", options: [] });
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
@@ -87,6 +91,19 @@ export default function AccountScreen() {
     };
     fetchUserProfile();
 
+    // Load profile image from local storage
+    const loadProfileImage = async () => {
+      try {
+        const savedImage = await AsyncStorage.getItem(PROFILE_IMAGE_KEY);
+        if (savedImage) {
+          setProfileImage(savedImage);
+        }
+      } catch (error) {
+        console.error("Error loading profile image:", error);
+      }
+    };
+    loadProfileImage();
+
     // Cleanup listeners on unmount or user change
     return () => {
       console.log("🔴 Cleaning up real-time listeners");
@@ -109,6 +126,25 @@ export default function AccountScreen() {
     };
     fetchSnacks();
   }, [selectedCanteen]);
+
+  // Reload profile image whenever screen comes into focus
+  useFocusEffect(
+    useCallback(() => {
+      const loadProfileImage = async () => {
+        try {
+          const savedImage = await AsyncStorage.getItem(PROFILE_IMAGE_KEY);
+          if (savedImage) {
+            setProfileImage(savedImage);
+          } else {
+            setProfileImage(null);
+          }
+        } catch (error) {
+          console.error("Error loading profile image:", error);
+        }
+      };
+      loadProfileImage();
+    }, [])
+  );
 
   const handleLogout = async () => {
     try {
@@ -1401,6 +1437,17 @@ export default function AccountScreen() {
       <View style={{ position: 'absolute', top: -100, right: -100, width: 300, height: 300, borderRadius: 150, backgroundColor: colors.accentGreen, opacity: 0.15, zIndex: 0 }} />
       <View style={{ position: 'absolute', bottom: -50, left: -80, width: 200, height: 200, borderRadius: 100, backgroundColor: colors.accentGreen, opacity: 0.15, zIndex: 0 }} />
       <View style={[styles.profileContainer, { backgroundColor: colors.backgroundSecondary }]}>
+        {profileImage && (
+          <Image
+            source={{ uri: profileImage }}
+            style={styles.profileAvatar}
+          />
+        )}
+        {!profileImage && (
+          <View style={[styles.profileAvatarPlaceholder, { backgroundColor: colors.accentGreen, opacity: 0.2 }]}>
+            <Ionicons name="person" size={40} color={colors.accentGreen} />
+          </View>
+        )}
         <View style={styles.profileInfo}>
           <Text style={[styles.profileText, { color: colors.text }]}>{userProfile?.email || user?.email}</Text>
           {userProfile?.username && (
@@ -1530,6 +1577,21 @@ const baseStyles = StyleSheet.create({
     paddingHorizontal: 15,
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+  },
+  profileAvatar: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: "#f0f0f0",
+    resizeMode: "cover",
+  },
+  profileAvatarPlaceholder: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    justifyContent: "center",
     alignItems: "center",
   },
   profileInfo: {

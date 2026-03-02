@@ -10,6 +10,7 @@ import {
   Image,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
 import { loginUser, registerUser } from "@/services/authService";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
@@ -24,6 +25,7 @@ export default function LoginScreen() {
   const [credential, setCredential] = useState(""); // Single input for email, username, or student number
   const [loading, setLoading] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [alertModal, setAlertModal] = useState({ visible: false, title: "", message: "", type: "info" as "success" | "error" | "warning" | "info" });
   const [toast, setToast] = useState({ visible: false, message: "", type: "success" as "success" | "error" | "info" | "warning" });
   const colorScheme = useColorScheme();
@@ -146,15 +148,28 @@ export default function LoginScreen() {
               />
             )}
 
-            <TextInput
-              style={[styles.input, { borderColor: colors.borderAccent, color: colors.text }]}
-              placeholder="Password"
-              placeholderTextColor={colors.textSecondary}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              editable={!loading}
-            />
+            <View style={styles.passwordContainer}>
+              <TextInput
+                style={[styles.input, styles.passwordInput, { borderColor: colors.borderAccent, color: colors.text }]}
+                placeholder="Password"
+                placeholderTextColor={colors.textSecondary}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={!passwordVisible}
+                editable={!loading}
+              />
+              <TouchableOpacity
+                style={styles.eyeIcon}
+                onPress={() => setPasswordVisible(!passwordVisible)}
+                disabled={loading}
+              >
+                <Ionicons
+                  name={passwordVisible ? "eye-off-outline" : "eye-outline"}
+                  size={24}
+                  color={colors.textSecondary}
+                />
+              </TouchableOpacity>
+            </View>
 
             {isSignUp && (
               <>
@@ -276,6 +291,21 @@ const styles = StyleSheet.create({
     marginBottom: 15,
     borderRadius: 5,
     fontSize: 16,
+  },
+  passwordContainer: {
+    position: "relative",
+    marginBottom: 15,
+  },
+  passwordInput: {
+    marginBottom: 0,
+    paddingRight: 50,
+  },
+  eyeIcon: {
+    position: "absolute",
+    right: 12,
+    top: "50%",
+    transform: [{ translateY: -18 }],
+    padding: 4,
   },
   loginButton: {
     paddingVertical: 12,
