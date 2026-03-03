@@ -52,6 +52,14 @@
         }
       ],
       [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow MMSU Auxiliary to access your photos to save receipts.",
+          "savePhotosPermission": "Allow MMSU Auxiliary to save receipts to your gallery.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "image": "./assets/images/splash-icon.png",

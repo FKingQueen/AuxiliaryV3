@@ -26,6 +26,7 @@ import QRPaymentModal from "@/components/QRPaymentModal";
 import AlertModal from "@/components/AlertModal";
 import Toast from "@/components/Toast";
 import ConfirmationModal from "@/components/ConfirmationModal";
+import DigitalReceiptModal from "@/components/DigitalReceiptModal";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useFontSize } from "@/context/FontSizeContext";
@@ -54,6 +55,7 @@ export default function AccountScreen() {
   const [toast, setToast] = useState({ visible: false, message: "", type: "success" });
   const [profileImage, setProfileImage] = useState(null);
   const [cancelOrderConfirmModal, setCancelOrderConfirmModal] = useState({ visible: false, title: "", message: "", options: [] });
+  const [receiptModalVisible, setReceiptModalVisible] = useState(false);
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme ?? 'light'];
   const { fontScale } = useFontSize();
@@ -580,6 +582,30 @@ export default function AccountScreen() {
                 >
                   <Text style={[styles.detailsButtonText, { color: colors.buttonText }]}>
                     Order Again
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {/* Digital Receipt button — only for completed purchases */}
+              {selectedOrder.purchasedAt && (
+                <TouchableOpacity
+                  style={[
+                    styles.detailsButton,
+                    {
+                      backgroundColor: "transparent",
+                      borderWidth: 1.5,
+                      borderColor: colors.accentGreen,
+                      flex: 1,
+                      flexDirection: "row",
+                    },
+                  ]}
+                  onPress={() => {
+                    setDetailsModalVisible(false);
+                    setTimeout(() => setReceiptModalVisible(true), 350);
+                  }}
+                >
+                  <Ionicons name="receipt-outline" size={15} color={colors.accentGreen} style={{ marginRight: 4 }} />
+                  <Text style={[styles.detailsButtonText, { color: colors.accentGreen }]}>
+                    Receipt
                   </Text>
                 </TouchableOpacity>
               )}
@@ -1563,6 +1589,12 @@ export default function AccountScreen() {
         message={cancelOrderConfirmModal.message}
         options={cancelOrderConfirmModal.options}
         colors={colors}
+      />
+      {/* Digital Receipt Modal */}
+      <DigitalReceiptModal
+        visible={receiptModalVisible}
+        onClose={() => setReceiptModalVisible(false)}
+        order={selectedOrder}
       />
     </View>
   );
