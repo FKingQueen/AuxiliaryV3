@@ -8,6 +8,9 @@ import {
   ActivityIndicator,
   ScrollView,
   Image,
+  KeyboardAvoidingView,
+  Keyboard,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -59,6 +62,7 @@ export default function LoginScreen() {
       if (isSignUp) {
         console.log("Creating account...");
         await registerUser(email, password, username, studentNumber);
+        Keyboard.dismiss();
         setToast({
           visible: true,
           message: "Account created successfully. Please log in.",
@@ -73,6 +77,7 @@ export default function LoginScreen() {
         console.log("Logging in with credential:", credential);
         const user = await loginUser(credential, password);
         console.log("Login successful, user:", user.email);
+        Keyboard.dismiss();
         setToast({
           visible: true,
           message: "Logged in successfully!",
@@ -97,15 +102,20 @@ export default function LoginScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
-      <View style={{ flex: 1, position: "relative" }}>
-        <Toast
-          visible={toast.visible}
-          message={toast.message}
-          type={toast.type}
-          onDismiss={() => setToast({ ...toast, visible: false })}
-          colors={colors}
-        />
-        <ScrollView contentContainerStyle={[styles.container, { backgroundColor: colors.background }]}>
+      <KeyboardAvoidingView 
+        style={{ flex: 1 }} 
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 20}
+      >
+        <View style={{ flex: 1, position: "relative" }}>
+          <Toast
+            visible={toast.visible}
+            message={toast.message}
+            type={toast.type}
+            onDismiss={() => setToast({ ...toast, visible: false })}
+            colors={colors}
+          />
+          <ScrollView contentContainerStyle={[styles.container, { backgroundColor: colors.background }]}>
           <View style={styles.header}>
             <Image
               source={require("@/assets/images/mmsu-logo.png")}
@@ -219,17 +229,18 @@ export default function LoginScreen() {
               </Text>
             </TouchableOpacity>
           </View>
-        </ScrollView>
+          </ScrollView>
 
-        <AlertModal
-          visible={alertModal.visible}
-          title={alertModal.title}
-          message={alertModal.message}
-          type={alertModal.type}
-          onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
-          colors={colors}
-        />
-      </View>
+          <AlertModal
+            visible={alertModal.visible}
+            title={alertModal.title}
+            message={alertModal.message}
+            type={alertModal.type}
+            onDismiss={() => setAlertModal({ ...alertModal, visible: false })}
+            colors={colors}
+          />
+        </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

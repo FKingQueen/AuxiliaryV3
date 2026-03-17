@@ -20,7 +20,7 @@ import QRCode from "react-native-qrcode-svg";
 import { AuthContext } from "@/context/AuthContext";
 import { CartContext } from "@/context/CartContext";
 // logoutUser moved to AuthContext as logout()
-import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, createPreOrder, getSnacksByCanteen, deleteOrder, markOrderAsPaid, updateOrderPaymentMethod } from "@/services/firestoreService";
+import { getUserProfile, subscribeToUserOrders, subscribeToUserPurchases, subscribeToOrder, createPreOrder, getSnacksByCanteen, deleteOrder, markOrderAsPaid, updateOrderPaymentMethod } from "@/services/firestoreService";
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
 import AlertModal from "@/components/AlertModal";
@@ -113,6 +113,36 @@ export default function AccountScreen() {
       unsubPurchases();
     };
   }, [user?.uid]);
+
+  // Close order QR modal automatically when cashier marks the order as paid
+  useEffect(() => {
+    if (!qrModalVisible || !selectedOrderForQR?.id) return;
+
+    // If already paid when modal opens, don't subscribe — nothing to wait for
+    if (selectedOrderForQR.paymentStatus === "Paid") return;
+
+    let isInitialSnapshot = true;
+
+    const unsubscribe = subscribeToOrder(selectedOrderForQR.id, (order) => {
+      // Skip the very first snapshot (current state) — only react to changes
+      if (isInitialSnapshot) {
+        isInitialSnapshot = false;
+        return;
+      }
+      if (order.paymentStatus === "Paid") {
+        setQrModalVisible(false);
+        setTimeout(() => setSelectedOrderForQR(null), 300);
+        setAlertModal({
+          visible: true,
+          title: "Payment Confirmed!",
+          message: "Your payment has been received.",
+          type: "success",
+        });
+      }
+    });
+
+    return () => unsubscribe();
+  }, [qrModalVisible, selectedOrderForQR?.id]);
 
   // Fetch snacks for recommendations
   useEffect(() => {
@@ -1181,15 +1211,17 @@ export default function AccountScreen() {
                 Payment: {order.paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 Emoney"}
               </Text>
               <View style={styles.buttonRow}>
-                <TouchableOpacity
-                  style={[styles.qrcodeButton, { backgroundColor: colors.softHighlight, flex: 1 }]}
-                  onPress={() => {
-                    setSelectedOrderForQR(order);
-                    setQrModalVisible(true);
-                  }}
-                >
-                  <Text style={[styles.qrcodeButtonText, { color: colors.text }]}>QRcode</Text>
-                </TouchableOpacity>
+                {!(order.paymentMethod === "gcash" && order.paymentStatus === "Paid" && order.status !== "Ready" && order.status !== "Picked Up") && (
+                  <TouchableOpacity
+                    style={[styles.qrcodeButton, { backgroundColor: colors.softHighlight, flex: 1 }]}
+                    onPress={() => {
+                      setSelectedOrderForQR(order);
+                      setQrModalVisible(true);
+                    }}
+                  >
+                    <Text style={[styles.qrcodeButtonText, { color: colors.text }]}>QRcode</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity
                   style={[styles.viewButton, { backgroundColor: colors.buttonPrimary, flex: 1 }]}
                   onPress={() => {

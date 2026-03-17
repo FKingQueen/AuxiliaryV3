@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "auxiliaryV3",
+    "name": "Auxiliary",
     "slug": "auxiliaryV3",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/Auxiliary-Icon.png",
     "scheme": "auxiliaryv3",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -47,7 +47,7 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/images/icon.png",
+          "icon": "./assets/images/Auxiliary-Icon.png",
           "color": "#1F8A24"
         }
       ],
