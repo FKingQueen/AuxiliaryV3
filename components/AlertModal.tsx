@@ -6,6 +6,7 @@ import {
     TouchableOpacity,
     StyleSheet,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "@/constants/theme";
 
 interface AlertModalProps {
@@ -27,16 +28,29 @@ export default function AlertModal({
     buttonText = "OK",
     colors,
 }: AlertModalProps) {
-    const getIcon = () => {
+    const getIconName = (): keyof typeof Ionicons.glyphMap => {
         switch (type) {
             case "success":
-                return "✅";
+                return "checkmark-circle-outline";
             case "error":
-                return "❌";
+                return "close-circle-outline";
             case "warning":
-                return "⚠️";
+                return "warning-outline";
             default:
-                return "ℹ️";
+                return "information-circle-outline";
+        }
+    };
+
+    const getIconColor = () => {
+        switch (type) {
+            case "success":
+                return colors.accentGreen;
+            case "error":
+                return "#ef4444";
+            case "warning":
+                return "#f59e0b";
+            default:
+                return colors.buttonPrimary;
         }
     };
 
@@ -66,7 +80,7 @@ export default function AlertModal({
                 activeOpacity={1}
             >
                 <View style={[styles.container, { backgroundColor: colors.backgroundSecondary }]}>
-                    <Text style={styles.icon}>{getIcon()}</Text>
+                    <Ionicons name={getIconName()} size={40} color={getIconColor()} style={styles.icon} />
 
                     <Text style={[styles.title, { color: colors.text }]}>
                         {title}
@@ -109,7 +123,6 @@ const styles = StyleSheet.create({
         elevation: 10,
     },
     icon: {
-        fontSize: 40,
         marginBottom: 12,
     },
     title: {

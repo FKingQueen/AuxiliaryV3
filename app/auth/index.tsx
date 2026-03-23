@@ -20,6 +20,40 @@ import { useColorScheme } from "@/hooks/use-color-scheme";
 import AlertModal from "@/components/AlertModal";
 import Toast from "@/components/Toast";
 
+// Map Firebase error codes to user-friendly messages
+const getErrorMessage = (error: any) => {
+  const errorCode = error?.code || error?.message || "";
+  
+  // Firebase auth error codes
+  if (errorCode.includes("auth/user-not-found") || errorCode.includes("not found")) {
+    return "Invalid email, username, or student number. Please check and try again.";
+  }
+  if (errorCode.includes("auth/invalid-credential")) {
+    return "Wrong Credentials";
+  }
+  if (errorCode.includes("auth/wrong-password") || errorCode.includes("password")) {
+    return "Invalid password. Please try again.";
+  }
+  if (errorCode.includes("auth/email-already-in-use")) {
+    return "This email is already registered.";
+  }
+  if (errorCode.includes("auth/weak-password")) {
+    return "Password should be at least 6 characters long.";
+  }
+  if (errorCode.includes("auth/invalid-email")) {
+    return "Please enter a valid email address.";
+  }
+  if (errorCode.includes("auth/too-many-requests")) {
+    return "Too many login attempts. Please try again later.";
+  }
+  if (errorCode.includes("already registered")) {
+    return error.message;
+  }
+  
+  // Default message for unknown errors
+  return "An error occurred. Please try again.";
+};
+
 export default function LoginScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -87,8 +121,8 @@ export default function LoginScreen() {
         setPassword("");
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Authentication failed";
-      console.error("Auth error:", message);
+      const message = getErrorMessage(error);
+      console.error("Auth error:", error);
       setAlertModal({
         visible: true,
         title: "Error",
@@ -118,7 +152,7 @@ export default function LoginScreen() {
           <ScrollView contentContainerStyle={[styles.container, { backgroundColor: colors.background }]}>
           <View style={styles.header}>
             <Image
-              source={require("@/assets/images/mmsu-logo.png")}
+              source={require("@/assets/images/Auxiliary-Icon.png")}
               style={styles.logo}
               resizeMode="contain"
             />
@@ -194,7 +228,7 @@ export default function LoginScreen() {
 
                 <TextInput
                   style={[styles.input, { borderColor: colors.borderAccent, color: colors.text }]}
-                  placeholder="Student Number"
+                  placeholder="Student/Employee Number"
                   placeholderTextColor={colors.textSecondary}
                   value={studentNumber}
                   onChangeText={setStudentNumber}

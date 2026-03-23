@@ -11,6 +11,7 @@ import {
   TextInput,
   ScrollView,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { subscribeToSnacksByCanteen, createPreOrder } from "@/services/firestoreService";
 import { createQRPayment } from "@/services/paymentService";
 import QRPaymentModal from "@/components/QRPaymentModal";
@@ -141,18 +142,19 @@ export default function HomeScreen() {
         message: "How would you like to pay for your order?",
         options: [
           {
-            text: "💰 Pay at Cashier",
-            onPress: () => {
-              setConfirmationModal(prev => ({ ...prev, visible: false }));
-              proceedWithOrder(snack, "cashier");
-            },
-          },
-          {
-            text: "📱 Emoney",
+            text: "Emoney",
             onPress: () => {
               setConfirmationModal(prev => ({ ...prev, visible: false }));
               proceedWithOrder(snack, "gcash");
             },
+          },
+          {
+            text: "Pay at Cashier",
+            onPress: () => {
+              setConfirmationModal(prev => ({ ...prev, visible: false }));
+              proceedWithOrder(snack, "cashier");
+            },
+            style: "muted",
           },
           {
             text: "Cancel",
@@ -243,7 +245,7 @@ export default function HomeScreen() {
         setAlertModal({
           visible: true,
           title: "Order Confirmed",
-          message: `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: 💰 Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
+          message: `Order for ${snack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment Method: Pay at Cashier\n\nOrder ID: ${order.id.slice(0, 8)}\nStatus: ${order.paymentStatus}\n\nYour order has been sent to the canteen.`,
           type: "success",
         });
         setModalVisible(false);
@@ -295,7 +297,7 @@ export default function HomeScreen() {
                 style={styles.closeButton}
                 onPress={() => setModalVisible(false)}
               >
-                <Text style={{ fontSize: 28, color: colors.text }}>×</Text>
+                <Ionicons name="close" size={28} color={colors.text} />
               </TouchableOpacity>
 
               <Image
@@ -402,7 +404,7 @@ export default function HomeScreen() {
           <View style={styles.filterHeader}>
             <Text style={[styles.filterHeaderText, { color: colors.text }]}>Filters</Text>
             <TouchableOpacity onPress={() => setFilterModalVisible(false)}>
-              <Text style={{ fontSize: 28, color: colors.text }}>×</Text>
+              <Ionicons name="close" size={28} color={colors.text} />
             </TouchableOpacity>
           </View>
 
@@ -518,7 +520,7 @@ export default function HomeScreen() {
           style={[styles.searchFilterButton, { backgroundColor: colors.buttonPrimary }]}
           onPress={() => setFilterModalVisible(true)}
         >
-          <Text style={[styles.filterButtonLabel, { color: colors.buttonText }]}>⚙️</Text>
+          <Ionicons name="options-outline" size={20} color={colors.buttonText} />
         </TouchableOpacity>
       </View>
 
@@ -528,21 +530,21 @@ export default function HomeScreen() {
           {searchText && (
             <View style={[styles.filterTag, { backgroundColor: colors.buttonPrimary }]}>
               <Text style={[styles.filterTagText, { color: colors.buttonText }]}>
-                🔍 {searchText}
+                {searchText}
               </Text>
             </View>
           )}
           {selectedCategory && (
             <View style={[styles.filterTag, { backgroundColor: colors.buttonPrimary }]}>
               <Text style={[styles.filterTagText, { color: colors.buttonText }]}>
-                📁 {selectedCategory}
+                {selectedCategory}
               </Text>
             </View>
           )}
           {(priceRange.min > 0 || priceRange.max < 1000) && (
             <View style={[styles.filterTag, { backgroundColor: colors.buttonPrimary }]}>
               <Text style={[styles.filterTagText, { color: colors.buttonText }]}>
-                💰 ₱{priceRange.min}-₱{priceRange.max}
+                ₱{priceRange.min}-₱{priceRange.max}
               </Text>
             </View>
           )}

@@ -4,7 +4,10 @@ import {
     View,
     Text,
     StyleSheet,
+    Platform,
+    StatusBar,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "@/constants/theme";
 
 interface ToastProps {
@@ -53,25 +56,30 @@ export default function Toast({
 
     if (!isVisible) return null;
 
-    const getIcon = () => {
+    const getIconName = (): keyof typeof Ionicons.glyphMap => {
         switch (type) {
             case "success":
-                return "✅";
+                return "checkmark-circle-outline";
             case "error":
-                return "❌";
+                return "close-circle-outline";
             case "warning":
-                return "⚠️";
+                return "warning-outline";
             default:
-                return "ℹ️";
+                return "information-circle-outline";
         }
     };
 
     const getIconColor = () => {
-        return colors.accentGreen;
-    };
-
-    const getMessageTextColor = () => {
-        return colors.text;
+        switch (type) {
+            case "success":
+                return colors.accentGreen;
+            case "error":
+                return "#ef4444";
+            case "warning":
+                return "#f59e0b";
+            default:
+                return colors.text;
+        }
     };
 
     return (
@@ -80,16 +88,14 @@ export default function Toast({
                 styles.container,
                 {
                     transform: [{ translateY: slideAnim }],
-                    backgroundColor: "#FFFFFF",
-                    borderLeftWidth: 4,
-                    borderLeftColor: getIconColor(),
+                    backgroundColor: colors.softHighlight,
                 },
             ]}
             pointerEvents="box-none"
         >
             <View style={styles.content}>
-                <Text style={[styles.icon, { color: getIconColor() }]}>{getIcon()}</Text>
-                <Text style={[styles.message, { color: getMessageTextColor() }]}>{message}</Text>
+                <Ionicons name={getIconName()} size={20} color={getIconColor()} style={styles.icon} />
+                <Text style={[styles.message, { color: colors.text }]}>{message}</Text>
             </View>
         </Animated.View>
     );
@@ -98,18 +104,14 @@ export default function Toast({
 const styles = StyleSheet.create({
     container: {
         position: "absolute",
-        top: 30,
-        left: "10%",
-        right: "10%",
-        paddingTop: 8,
-        paddingBottom: 16,
+        top: 0,
+        left: 0,
+        right: 0,
+        paddingTop: 14,
+        paddingBottom: 14,
         paddingHorizontal: 16,
-        borderRadius: 12,
+        borderRadius: 0,
         zIndex: 9999,
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.15,
-        shadowRadius: 8,
         elevation: 8,
     },
     content: {
@@ -118,12 +120,11 @@ const styles = StyleSheet.create({
         justifyContent: "center",
     },
     icon: {
-        fontSize: 20,
-        marginRight: 12,
+        marginRight: 10,
     },
     message: {
         fontSize: 14,
-        fontWeight: "500",
+        fontWeight: "600",
         flex: 1,
         textAlign: "left",
     },

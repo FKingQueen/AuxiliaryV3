@@ -9,6 +9,7 @@ import {
     Linking,
 } from "react-native";
 import QRCode from "react-native-qrcode-svg";
+import { Ionicons } from "@expo/vector-icons";
 import { subscribeToOrder } from "@/services/paymentService";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
@@ -80,7 +81,7 @@ export default function QRPaymentModal({
             <View style={styles.overlay}>
                 <View style={[styles.content, { backgroundColor: colors.backgroundSecondary }]}>
                     <TouchableOpacity style={styles.closeButton} onPress={handleClose}>
-                        <Text style={[styles.closeButtonText, { color: colors.text }]}>✕</Text>
+                        <Ionicons name="close" size={28} color={colors.text} />
                     </TouchableOpacity>
 
                     <Text style={[styles.title, { color: colors.text }]}>Scan to Pay</Text>

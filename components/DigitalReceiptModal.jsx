@@ -92,7 +92,7 @@ export default function DigitalReceiptModal({ visible, onClose, order }) {
             // Save to camera roll
             await MediaLibrary.saveToLibraryAsync(uri);
 
-            setActionLabel("✔ Saved to Gallery!");
+            setActionLabel("Saved to Gallery!");
             setTimeout(() => setActionLabel(""), 2500);
         } catch (err) {
             console.error("Receipt capture error:", err);

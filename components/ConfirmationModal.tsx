@@ -11,7 +11,7 @@ import { Colors } from "@/constants/theme";
 export interface ConfirmationOption {
     text: string;
     onPress: () => void;
-    style?: "primary" | "secondary" | "destructive";
+    style?: "primary" | "secondary" | "destructive" | "muted";
 }
 
 interface ConfirmationModalProps {
@@ -35,6 +35,8 @@ export default function ConfirmationModal({
                 return "#ef4444";
             case "secondary":
                 return colors.borderAccent;
+            case "muted":
+                return colors.textSecondary;
             default:
                 return colors.buttonPrimary;
         }

@@ -12,6 +12,7 @@ import {
     Dimensions,
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
+import { Ionicons } from "@expo/vector-icons";
 import { updateUserProfile, getSnackByBarcode, createPreOrder } from "@/services/firestoreService";
 import AlertModal from "@/components/AlertModal";
 import Toast from "@/components/Toast";
@@ -148,8 +149,8 @@ export default function Header() {
             "How would you like to pay for your order?",
             [
                 { text: "Cancel", style: "cancel" },
-                { text: "💰 Pay at Cashier", onPress: () => proceedWithOrder("cashier") },
-                { text: "📱 GCash", onPress: () => proceedWithOrder("gcash") },
+                { text: "Pay at Cashier", onPress: () => proceedWithOrder("cashier") },
+                { text: "GCash", onPress: () => proceedWithOrder("gcash") },
             ]
         );
     };
@@ -169,7 +170,7 @@ export default function Header() {
             );
             Alert.alert(
                 "Order Confirmed",
-                `Order for ${scannedSnack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment: ${paymentMethod === "cashier" ? "💰 Pay at Cashier" : "📱 GCash"}\nOrder ID: ${order.id.slice(0, 8)}`,
+                `Order for ${scannedSnack.name} x${selectedQuantity} (₱${totalPrice.toFixed(2)}) has been placed!\n\nPayment: ${paymentMethod === "cashier" ? "Pay at Cashier" : "GCash"}\nOrder ID: ${order.id.slice(0, 8)}`,
                 [{ text: "OK", onPress: () => { setSnackModalVisible(false); setScannedSnack(null); } }]
             );
         } catch (error) {
@@ -199,7 +200,9 @@ export default function Header() {
                     {item.name}
                 </Text>
                 {selectedCanteen === item.id && (
-                    <Text style={[styles.checkmark, { color: colors.buttonText }]}>✓</Text>
+                    <Text style={[styles.checkmark, { color: colors.buttonText }]}>
+                        <Ionicons name="checkmark" size={16} color={colors.buttonText} />
+                    </Text>
                 )}
             </View>
         </TouchableOpacity>
@@ -211,7 +214,9 @@ export default function Header() {
                 style={[styles.headerButton, { backgroundColor: colors.buttonPrimaryPressed }]}
                 onPress={handleBarcodeScan}
             >
-                <Text style={[styles.buttonText, { color: colors.buttonText }]}>📱 Scan</Text>
+                <Text style={[styles.buttonText, { color: colors.buttonText }]}>
+                    <Ionicons name="barcode-outline" size={14} color={colors.buttonText} /> Scan
+                </Text>
             </TouchableOpacity>
 
             <View style={styles.mmsuContainer}>
@@ -226,7 +231,7 @@ export default function Header() {
                 onPress={() => setModalVisible(true)}
             >
                 <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                    🏪 {selectedCanteen ? "Change" : "Select"}
+                    <Ionicons name="storefront-outline" size={14} color={colors.buttonText} /> {selectedCanteen ? "Change" : "Select"}
                 </Text>
             </TouchableOpacity>
 
@@ -240,7 +245,7 @@ export default function Header() {
                                 style={styles.closeButtonContainer}
                                 onPress={() => setModalVisible(false)}
                             >
-                                <Text style={[styles.closeButtonIcon, { color: colors.textSecondary }]}>✕</Text>
+                                <Ionicons name="close" size={22} color={colors.textSecondary} />
                             </TouchableOpacity>
                         </View>
 
@@ -276,7 +281,9 @@ export default function Header() {
                                 style={styles.scannerCloseBtn}
                                 onPress={() => setScannerVisible(false)}
                             >
-                                <Text style={styles.scannerCloseBtnText}>✕</Text>
+                                <Text style={styles.scannerCloseBtnText}>
+                                    <Ionicons name="close" size={24} color="#fff" />
+                                </Text>
                             </TouchableOpacity>
                             <Text style={styles.scannerTitle}>Scan Barcode</Text>
                             <View style={{ width: 40 }} />
@@ -326,7 +333,7 @@ export default function Header() {
                                     style={styles.snackCloseButton}
                                     onPress={() => { setSnackModalVisible(false); setScannedSnack(null); }}
                                 >
-                                    <Text style={{ fontSize: 28, color: colors.text }}>×</Text>
+                                    <Ionicons name="close" size={28} color={colors.text} />
                                 </TouchableOpacity>
 
                                 <Image

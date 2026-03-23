@@ -7,7 +7,7 @@ import {
     onAuthStateChanged,
 } from "firebase/auth";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { createUserProfile, getUserByUsername, getUserByStudentNumber } from "./firestoreService";
+import { createUserProfile, getUserByUsername, getUserByStudentNumber, checkEmailExists, checkStudentNumberExists } from "./firestoreService";
 
 const firebaseConfig = {
     apiKey: "AIzaSyA8M9Y36I3tU_p6xHPYhctKH0XrtBHfRp4",
@@ -25,6 +25,19 @@ const auth = getAuth(app);
 export const registerUser = async (email, password, username, studentNumber) => {
     try {
         console.log("Attempting registration with email:", email);
+        
+        // Check if email already exists
+        const emailExists = await checkEmailExists(email);
+        if (emailExists) {
+            throw new Error("This email is already registered. Please use a different email.");
+        }
+        
+        // Check if student number already exists
+        const studentNumberExists = await checkStudentNumberExists(studentNumber);
+        if (studentNumberExists) {
+            throw new Error("This student/employee number is already registered. Please use a different number.");
+        }
+        
         const userCredential = await createUserWithEmailAndPassword(auth, email, password);
         console.log("Registration successful:", userCredential.user.email);
 

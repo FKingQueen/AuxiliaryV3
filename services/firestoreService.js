@@ -556,6 +556,30 @@ export const getUserByStudentNumber = async (studentNumber) => {
     }
 };
 
+// Check if email already exists
+export const checkEmailExists = async (email) => {
+    try {
+        const q = query(collection(db, "users"), where("email", "==", email.toLowerCase()));
+        const querySnapshot = await getDocs(q);
+        return !querySnapshot.empty;
+    } catch (error) {
+        console.error("Error checking email:", error);
+        throw error;
+    }
+};
+
+// Check if student number already exists
+export const checkStudentNumberExists = async (studentNumber) => {
+    try {
+        const q = query(collection(db, "users"), where("studentNumber", "==", studentNumber));
+        const querySnapshot = await getDocs(q);
+        return !querySnapshot.empty;
+    } catch (error) {
+        console.error("Error checking student number:", error);
+        throw error;
+    }
+};
+
 // Cart Functions - Store cart items in Firebase
 export const saveCartToFirebase = async (userId, cartItems, canteenId) => {
     try {

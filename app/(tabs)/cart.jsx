@@ -7,6 +7,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { CartContext } from "@/context/CartContext";
 import { AuthContext } from "@/context/AuthContext";
 import { createPreOrder } from "@/services/firestoreService";
@@ -170,7 +171,7 @@ export default function CartScreen() {
       >
         <View style={[styles.checkboxBox, { borderColor: colors.buttonPrimary }]}>
           {item.selected !== false && (
-            <Text style={[styles.checkboxCheck, { color: colors.buttonPrimary }]}>✓</Text>
+            <Ionicons name="checkmark" size={16} color={colors.buttonPrimary} />
           )}
         </View>
       </TouchableOpacity>
@@ -191,7 +192,7 @@ export default function CartScreen() {
         ₱{(item.price * item.quantity).toFixed(2)}
       </Text>
       <TouchableOpacity onPress={() => removeFromCart(item.id)}>
-        <Text style={[styles.deleteButton, { color: colors.accentGreen }]}>✕</Text>
+        <Ionicons name="close" size={20} color={colors.accentGreen} />
       </TouchableOpacity>
     </View>
   );
@@ -277,7 +278,7 @@ export default function CartScreen() {
                 {loading ? (
                   <ActivityIndicator color={colors.buttonText} />
                 ) : (
-                  <Text style={[styles.checkoutText, { color: colors.buttonText }]}>📱 Emoney</Text>
+                  <Text style={[styles.checkoutText, { color: colors.buttonText }]}>Emoney</Text>
                 )}
               </TouchableOpacity>
               <TouchableOpacity
@@ -288,7 +289,7 @@ export default function CartScreen() {
                 {loading ? (
                   <ActivityIndicator color={colors.buttonText} />
                 ) : (
-                  <Text style={[styles.checkoutText, { color: colors.buttonText }]}>💰 Pay at Cashier</Text>
+                  <Text style={[styles.checkoutText, { color: colors.buttonText }]}>Pay at Cashier</Text>
                 )}
               </TouchableOpacity>
               <TouchableOpacity
